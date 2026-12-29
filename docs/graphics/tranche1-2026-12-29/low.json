@@ -1,0 +1,57 @@
+{
+ "quality": "low",
+ "W": 1280,
+ "H": 720,
+ "gfx": "{\"preset\":\"performance\",\"resolutionScale\":0.75,\"maxPixelRatio\":1,\"scenery\":\"low\",\"shadows\":\"standard\",\"water\":\"low\",\"reflections\":\"off\",\"ambientOcclusion\":false,\"hullFoam\":true,\"spray\":true,\"atmosphere\":true,\"wakeMap\":\"off\",\"bloom\":false,\"cameraMotion\":0.5}",
+ "gpu": false,
+ "results": [
+  {
+   "name": "chase-river",
+   "texMB": 39.4,
+   "submitMs": 10.9,
+   "totalMs": 721.8,
+   "calls": 370,
+   "triangles": 2649319,
+   "geometries": 337,
+   "textures": 28,
+   "programs": 58,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "wake-stern",
+   "texMB": 39.4,
+   "submitMs": 10.3,
+   "totalMs": 420.1,
+   "calls": 131,
+   "triangles": 957292,
+   "geometries": 338,
+   "textures": 28,
+   "programs": 59,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "chase-sea",
+   "texMB": 39.4,
+   "submitMs": 12.6,
+   "totalMs": 420.5,
+   "calls": 131,
+   "triangles": 958252,
+   "geometries": 338,
+   "textures": 28,
+   "programs": 59,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "drone-harbour",
+   "texMB": 39.4,
+   "submitMs": 13.1,
+   "totalMs": 951.9,
+   "calls": 414,
+   "triangles": 2906294,
+   "geometries": 375,
+   "textures": 38,
+   "programs": 60,
+   "pixelRatio": 0.75
+  }
+ ]
+}

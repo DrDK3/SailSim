@@ -69,7 +69,7 @@ import { SHARE_LONG_CHARS, SHARE_MAX_CHARS, decodeShare, encodeShare, sharedPayl
 import { Speaker } from '../render/speech';
 import { WindFollower, drillVerdict, lineBias, lineReadout, scoreStart, type DrillStart, type LineBias, type LineReadout, type P } from './startLine';
 import { SoundScape, type AudioSettings } from '../render/audio';
-import { presetSettings, type GraphicsPreset, type GraphicsSettings } from '../render/graphics';
+import { PRESET_ORDER, presetSettings, type GraphicsPreset, type GraphicsSettings } from '../render/graphics';
 import { lightingStart, type LightingPreset } from './lighting';
 import { DEVICE_CHECK_SCENARIO, type DeviceReport } from './deviceCheck';
 import { DeviceCheckRunner, StartupMonitor } from './deviceCheckRunner';
@@ -2789,7 +2789,7 @@ export class SimController {
       v.setDynamicScale(a.scale);
       this.dynRes.skipWindow(performance.now());
     } else {
-      const order: GraphicsPreset[] = ['ultra', 'balanced', 'performance'];
+      const order = PRESET_ORDER;
       const g = v.graphics;
       const at = g.preset === 'custom' ? 0 : order.indexOf(g.preset);
       const next = order[Math.min(order.length - 1, at + 1)]!;
@@ -3405,7 +3405,7 @@ export class SimController {
     const was = this.runningSlow;
     this.runningSlow = slow ? { ratio, lowered: was?.lowered } : undefined;
     if (slow && w.slowWindows >= 2 && this.autoLowerGraphics && this.view && performance.now() - w.lastLowered > 30_000) {
-      const order: GraphicsPreset[] = ['ultra', 'balanced', 'performance'];
+      const order = PRESET_ORDER;
       const g = this.view.graphics;
       const at = g.preset === 'custom' ? 0 : order.indexOf(g.preset);
       const next = order[Math.min(order.length - 1, at + 1)]!;

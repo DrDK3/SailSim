@@ -13,10 +13,10 @@ import * as THREE from 'three';
  * of the scene at a fraction of the screen's resolution, so the graphics presets choose it: off for Performance,
  * a third of the resolution for Balanced, half for Ultra. Visual only.
  */
-export type ReflectionQuality = 'off' | 'low' | 'high';
+export type ReflectionQuality = 'off' | 'low' | 'high' | 'full';
 
 /** Share of the drawing buffer's width and height the reflection is drawn at. */
-export const REFLECTION_SCALE: Record<Exclude<ReflectionQuality, 'off'>, number> = { low: 1 / 3, high: 0.5 };
+export const REFLECTION_SCALE: Record<Exclude<ReflectionQuality, 'off'>, number> = { low: 1 / 3, high: 0.5, full: 1 };
 
 export class PlanarReflection {
   readonly target: THREE.WebGLRenderTarget;

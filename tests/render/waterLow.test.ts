@@ -47,7 +47,8 @@ describe('simple water (Performance preset)', () => {
     expect(src).toContain('#ifndef WATER_HIGH');
     expect(src).toContain('smoothstep(a.z * 0.12, a.z * 0.45');
     expect(src).toContain('patchA');
-    // The detailed path keeps its fade.
-    expect(src).toContain('smoothstep(a.z * 0.2, a.z * 0.7');
+    // The detailed path fades at the Nyquist limit too (29 Dec 2026: the shared wave field's finer bands showed moiré
+    // at 0.2-0.7), a little later than simple water.
+    expect(src).toContain('smoothstep(a.z * 0.15, a.z * 0.5');
   });
 });

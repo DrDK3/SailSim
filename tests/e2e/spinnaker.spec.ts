@@ -113,7 +113,7 @@ test('a race: the spinnaker drawn at every graphics preset, the AI boats hoistin
   }, null, { timeout: 240_000 * CI_SLOW, polling: 2000 });
   const aiUp = await page.evaluate(() => (window.__squib!.controller as unknown as { race: { session: { fleet: { boats: { kind: string; sim: { spin: { phase: string } } }[] } } } }).race.session.fleet.boats.filter((b) => b.kind === 'ai' && b.sim.spin.phase === 'up').length);
   expect(aiUp, 'an AI boat with its spinnaker up').toBeGreaterThan(0);
-  for (const label of ['Smooth', 'Balanced', 'Ultra']) {
+  for (const label of ['Low', 'Medium', 'High', 'Ultra', 'Cinematic']) {
     await page.evaluate(() => window.__squib!.controller.toggleSettings(true));
     await page.getByRole('radio', { name: label, exact: true }).click();
     await page.evaluate(() => window.__squib!.controller.toggleSettings(false));

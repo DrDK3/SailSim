@@ -10,6 +10,7 @@ import { makeGhost } from './ghostLook';
 import type { SpinnakerPose } from './spinnakerView';
 import type { DamageLook } from './damageView';
 import { HullFoam, WakeTrail, type SeaUniforms } from './boatWater';
+import type { WakeMap } from './wakeMap';
 
 /** The state of one fleet boat the renderer needs (two of these are interpolated per frame). */
 export interface FleetPose {
@@ -83,6 +84,19 @@ export class FleetView {
   private readonly boats = new Map<string, Entry>();
   /** The sea's wave uniforms (each boat's wake and foam lie on the same waves), and whether foam is drawn. */
   sea?: SeaUniforms;
+  private wakeMap?: WakeMap;
+
+  /** Draw the boats' wakes into the wake map (src/render/wakeMap.ts) instead of as ribbons; undefined: ribbons. */
+  setWakeMap(map: WakeMap | undefined): void {
+    if (map === this.wakeMap) return;
+    for (const e of this.boats.values()) {
+      if (!e.wake) continue;
+      this.wakeMap?.remove(e.wake);
+      map?.add(e.wake);
+      e.wake.mesh.visible = !map;
+    }
+    this.wakeMap = map;
+  }
   foamOn = true;
   private light = 1;
 
@@ -104,6 +118,7 @@ export class FleetView {
       if (!list.some((b) => b.id === id)) {
         this.group.remove(e.root);
         disposeObject(e.root);
+        if (e.wake) this.wakeMap?.remove(e.wake);
         for (const x of [e.wake?.mesh, e.foam?.mesh]) {
           if (!x) continue;
           this.group.remove(x);
@@ -142,6 +157,10 @@ export class FleetView {
         if (!x) continue;
         x.setLight(this.light);
         this.group.add(x.mesh);
+      }
+      if (wake && this.wakeMap) {
+        this.wakeMap.add(wake);
+        wake.mesh.visible = false;
       }
       this.boats.set(b.id, { root, model, label, ride: { heave: 0, pitch: 0, roll: 0 }, rideStarted: false, wake, foam });
     }

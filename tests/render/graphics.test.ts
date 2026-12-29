@@ -1,7 +1,7 @@
 /** The graphics upgrade's logic: presets, sound levels, lighting times, the cameras' follow rules, sails' set, the wake. */
 import { describe, expect, it, beforeEach } from 'vitest';
 import * as THREE from 'three';
-import { PRESETS, defaultPreset, loadGraphics, matchPreset, pixelRatioFor, presetSettings, saveGraphics } from '../../src/render/graphics';
+import { PRESETS, PRESET_LABELS, PRESET_ORDER, defaultPreset, loadGraphics, matchPreset, pixelRatioFor, presetSettings, saveGraphics } from '../../src/render/graphics';
 import { flutterVoice, waterVoice, windVoice } from '../../src/render/audio';
 import { lightingStart } from '../../src/app/lighting';
 import { sunPosition } from '../../src/sim/env/sun';
@@ -41,6 +41,34 @@ describe('graphics presets', () => {
     expect(REFLECTION_SCALE.low).toBeLessThan(REFLECTION_SCALE.high);
     // Soft shadows where surfaces meet (ambient occlusion, a post-processing pass): Ultra only by default.
     expect([PRESETS.performance.ambientOcclusion, PRESETS.balanced.ambientOcclusion, PRESETS.ultra.ambientOcclusion]).toEqual([false, false, true]);
+  });
+
+  it('five presets, Low to Cinematic, each at least as demanding as the one below (owner, 29 Dec 2026)', () => {
+    expect(PRESET_ORDER.map((p) => PRESET_LABELS[p])).toEqual(['Cinematic', 'Ultra', 'High', 'Medium', 'Low']);
+    const rank = { off: 0, low: 1, standard: 1, high: 2, fine: 2, full: 3 } as Record<string, number>;
+    const up = [...PRESET_ORDER].reverse();
+    for (let i = 1; i < up.length; i++) {
+      const lo = PRESETS[up[i - 1]!];
+      const hi = PRESETS[up[i]!];
+      expect(hi.resolutionScale, up[i]).toBeGreaterThanOrEqual(lo.resolutionScale);
+      expect(hi.maxPixelRatio, up[i]).toBeGreaterThanOrEqual(lo.maxPixelRatio);
+      expect(rank[hi.reflections]!, up[i]).toBeGreaterThanOrEqual(rank[lo.reflections]!);
+      expect(rank[hi.wakeMap]!, up[i]).toBeGreaterThanOrEqual(rank[lo.wakeMap]!);
+      expect(+hi.bloom, up[i]).toBeGreaterThanOrEqual(+lo.bloom);
+    }
+    // The wake map is off only on Low; bloom on Cinematic only; full-resolution reflections on Cinematic only.
+    expect(PRESET_ORDER.filter((p) => PRESETS[p].wakeMap === 'off')).toEqual(['performance']);
+    expect(PRESET_ORDER.filter((p) => PRESETS[p].bloom)).toEqual(['cinematic']);
+    expect(REFLECTION_SCALE.full).toBe(1);
+  });
+
+  it('settings saved before the wake map and bloom take them from their preset', () => {
+    const old = { preset: 'ultra', resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'high', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, cameraMotion: 0.5 };
+    localStorage.setItem('squib.graphics.v1', JSON.stringify(old));
+    const g = loadGraphics('NVIDIA GeForce RTX 3060');
+    expect(g.wakeMap).toBe('fine');
+    expect(g.bloom).toBe(false);
+    expect(g.preset).toBe('ultra');
   });
 
   it('thin wires are drawn at least a pixel wide, their coverage cut to match', () => {

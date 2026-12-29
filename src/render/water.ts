@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { WATER_MASK_ORDER } from './squibModel';
-import { KNOT_HS, KNOT_M, KNOT_PEAK_L, KNOT_SLOTS, KNOT_STEEPNESS, KNOT_WHITECAPS, N_WAVES, WaveField, type LocalWaves } from '../sim/env/waves';
+import { BAND_MAX_M, BAND_MIN_M, KNOT_HS, KNOT_M, KNOT_PEAK_L, KNOT_SLOTS, KNOT_STEEPNESS, KNOT_WHITECAPS, N_WAVES, WIND_BANDS, WaveField, type LocalWaves } from '../sim/env/waves';
 
 /**
  * The sea surface: the wave field the boats sail on (src/sim/env/waves.ts, since 29 Dec 2026). Its 27 components (24
@@ -14,6 +14,17 @@ import { KNOT_HS, KNOT_M, KNOT_PEAK_L, KNOT_SLOTS, KNOT_STEEPNESS, KNOT_WHITECAP
  * evaluated per pixel; foam forms where crests are compressed, in proportion to the whitecap cover.
  */
 const N_COMP = N_WAVES;
+/** Simple water's first wave drawn per pixel: the first wind band at least 3 m long (shorter: its ripple trains). */
+const LOW_FIRST_PIXEL_WAVE = Math.ceil(Math.log(3 / BAND_MIN_M) / Math.log(Math.pow(BAND_MAX_M / BAND_MIN_M, 1 / (WIND_BANDS - 1))) - 1e-9);
+/**
+ * GLSL for each wave component in turn, with its index written in (a loop over the components indexed its arrays by a
+ * variable, which a software renderer such as SwiftShader runs several times slower; a graphics card does not mind).
+ */
+const eachWave = (f: (i: number) => string): string => Array.from({ length: N_COMP }, (_, i) => f(i)).join('\n');
+const AMP_SLOTS = Math.ceil(N_COMP / 4);
+/** Unpack four amplitudes from a vec4 expression into amp[4t … 4t+3] (those that exist). */
+const unpack4 = (t: number, v: string): string => [0, 1, 2, 3].filter((k) => 4 * t + k < N_COMP).map((k) => `amp[${4 * t + k}] = ${v}.${'xyzw'[k]};`).join(' ');
+const pack4 = (t: number): string => `vec4(${[0, 1, 2, 3].map((k) => (4 * t + k < N_COMP ? `amp[${4 * t + k}]` : '0.0')).join(', ')})`;
 /** The knot window round the camera (knots a side) and the texture's tiles (four slots of each knot's record per tile). */
 const KN = 48;
 const TILES = KNOT_SLOTS / 4;
@@ -57,13 +68,8 @@ vec4 seaField(vec2 xz) { return knotTile(knotPx(xz), ${(KNOT_HS / 4).toFixed(1)}
 
 void amplitudes(vec2 xz, out float amp[${N_COMP}]) {
   vec2 px = knotPx(xz);
-  for (int t = 0; t < ${Math.ceil(N_COMP / 4)}; t++) {
-    vec4 v = knotTile(px, float(t));
-    amp[4 * t] = v.x;
-    if (4 * t + 1 < ${N_COMP}) amp[4 * t + 1] = v.y;
-    if (4 * t + 2 < ${N_COMP}) amp[4 * t + 2] = v.z;
-    if (4 * t + 3 < ${N_COMP}) amp[4 * t + 3] = v.w;
-  }
+  vec4 v;
+${Array.from({ length: AMP_SLOTS }, (_, t) => `  v = knotTile(px, ${t}.0); ${unpack4(t, 'v')}`).join('\n')}
 }
 
 float crestQ(vec4 f) { return mix(0.25, 0.9, smoothstep(0.02, 0.09, f.a)); }
@@ -72,7 +78,7 @@ float crestQ(vec4 f) { return mix(0.25, 0.9, smoothstep(0.02, 0.09, f.a)); }
 // surface (the Jacobian 1 − chop·Σ k a sin stays above 1 − crestQ).
 float chopOf(vec4 f, float amp[${N_COMP}]) {
   float ka = 0.0;
-  for (int i = 0; i < ${N_COMP}; i++) ka += uComp[i].z * amp[i];
+${eachWave((i) => `  ka += uComp[${i}].z * amp[${i}];`)}
   return min(${CHOP.toFixed(2)}, crestQ(f) / max(ka, 1e-4));
 }
 
@@ -80,36 +86,75 @@ float phaseOf(int i, vec2 xz) { return uComp[i].z * dot(uComp[i].xy, xz - uWaveO
 `;
 const common = SEA_COMMON;
 
+/** The wake map (src/render/wakeMap.ts): foam and slick that persist, wake waves this frame. */
+const WAKE_GLSL = /* glsl */ `
+#ifdef WAKE_MAP
+uniform sampler2D uWake;   // R foam, G slick
+uniform sampler2D uWakeH;  // R wake waves (m)
+uniform vec4 uWakeBox;     // x0, z0, metres, texel (m)
+vec2 wakeUV(vec2 xz) { return vec2((xz.x - uWakeBox.x) / uWakeBox.z, 1.0 - (xz.y - uWakeBox.y) / uWakeBox.z); }
+// Fades out over the map's outer tenth, so its edge never shows.
+float wakeEdge(vec2 uv) { vec2 d = min(uv, 1.0 - uv); return smoothstep(0.0, 0.1, min(d.x, d.y)); }
+#endif
+`;
+
 /** The surface at a world point: the Gerstner displacement the sea's vertices get (needs SEA_COMMON). */
 export const SEA_DISPLACE = /* glsl */ `
-vec3 seaDisplace(vec3 world) {
+vec3 seaDisplaceWith(vec3 world, vec4 f, float amp[${N_COMP}]) {
   vec2 xz = world.xz;
-  vec4 f = seaField(xz);
-  float amp[${N_COMP}];
-  amplitudes(xz, amp);
   float c = chopOf(f, amp);
+  // The sea's mesh is centred on the camera, its vertices about 5% of the distance apart (0.4 m at the nearest): a wave
+  // shorter than about three spacings would alias into false patterns, so it is left to the pixels' normals there.
+  float spacing = max(0.4, 0.05 * length(xz - cameraPosition.xz));
   vec3 p = world;
-  for (int i = 0; i < ${N_COMP}; i++) {
-    if (amp[i] < 1e-4) continue;
-    float ph = phaseOf(i, xz);
-    p.xz += c * amp[i] * uComp[i].xy * cos(ph);
-    p.y += amp[i] * sin(ph);
-  }
+${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
+    vec4 cw = uComp[${i}];
+    float keep = smoothstep(2.5 * spacing, 4.0 * spacing, 6.2831853 / cw.z);
+    if (keep > 0.0) {
+      float ph = cw.z * dot(cw.xy, xz - uWaveOrigin) + cw.w;
+      p.xz += c * amp[${i}] * keep * cw.xy * cos(ph);
+      p.y += amp[${i}] * keep * sin(ph);
+    }
+  }`)}
   return p;
+}
+vec3 seaDisplace(vec3 world) {
+  float amp[${N_COMP}];
+  amplitudes(world.xz, amp);
+  return seaDisplaceWith(world, seaField(world.xz), amp);
 }
 `;
 
 const vertex = /* glsl */ `
 ${common}
 ${SEA_DISPLACE}
+${WAKE_GLSL}
 varying vec3 vWorld;
 varying vec2 vPlanar;
+// The sea's amplitudes and field at this vertex, for the pixels between (they vary over the 40 m knots, the near
+// vertices are under a metre apart): eight texture reads a vertex instead of a pixel. 1 on the far plane, whose pixels
+// read their own (its vertices are 20 km apart).
+varying vec4 vAmp[${Math.ceil(N_COMP / 4)}];
+varying vec4 vField;
+varying float vFar;
 
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
+  float amp[${N_COMP}];
+  amplitudes(world.xz, amp);
+  vec4 f = seaField(world.xz);
+${Array.from({ length: AMP_SLOTS }, (_, t) => `  vAmp[${t}] = ${pack4(t)};`).join('\n')}
+  vField = f;
   // The far plane (its corners 20 km out) stays flat: displaced only there, it would tilt and cut up through
   // the near sea's troughs, flattening them and hiding the wake that lies in them.
-  vec3 p = dot(position.xz, position.xz) > 2.5e7 ? world.xyz : seaDisplace(world.xyz);
+  bool far = dot(position.xz, position.xz) > 2.5e7;
+  vFar = far ? 1.0 : 0.0;
+  vec3 p = far ? world.xyz : seaDisplaceWith(world.xyz, f, amp);
+#ifdef WAKE_MAP
+  // The boats' wake waves on top of the sea's.
+  vec2 wuv = wakeUV(world.xz);
+  p.y += texture2D(uWakeH, wuv).r * wakeEdge(wuv);
+#endif
   vWorld = p;
   vPlanar = world.xz;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -118,6 +163,7 @@ void main() {
 
 const fragment = /* glsl */ `
 ${common}
+${WAKE_GLSL}
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uDeep;
@@ -139,6 +185,7 @@ uniform sampler2D uBed;      // bed and ground elevation, 8 m grid (0 … 1 over
 uniform vec4 uBedBox;        // e0, n0, width, height (m); width 0 = no bed
 uniform float uWaterLevel;   // the tide (m ODN)
 uniform vec3 uBedColour;
+uniform float uPixelAngle;   // the angle one pixel spans (rad): the pixel's footprint on the water
 #ifdef SKY_ENV
 uniform sampler2D envMap;    // the sky's light (PMREM of the sky without the sun's disc)
 #include <cube_uv_reflection_fragment>
@@ -150,6 +197,10 @@ uniform float uReflectOn;    // 0 … 1: how calm the wind leaves the water (set
 #endif
 varying vec3 vWorld;
 varying vec2 vPlanar;
+varying vec4 vAmp[${Math.ceil(N_COMP / 4)}];
+uniform vec2 uCompL[${N_COMP}];  // where each component fades: the pixel's reach at 0.15 and 0.5 of its wavelength
+varying vec4 vField;
+varying float vFar;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -184,7 +235,8 @@ vec2 ripples(vec2 xz, vec2 dx, vec2 dy, float strength, out float lostVar) {
     vec4 a = uRipA[i];
     float slope = strength * a.w;
 #ifdef WATER_HIGH
-    float vis = 1.0 - smoothstep(a.z * 0.2, a.z * 0.7, reach(a.xy, dx, dy));
+    // Gone before the pixel reaches half the wavelength (the Nyquist limit): no moiré in the distance.
+    float vis = 1.0 - smoothstep(a.z * 0.15, a.z * 0.5, reach(a.xy, dx, dy));
 #else
     // Simple water (the lowest preset draws at three-quarters resolution): each train gone before the pixel reaches
     // half its wavelength (the Nyquist limit), so the distance shows no moiré bands (package C).
@@ -201,6 +253,35 @@ vec2 ripples(vec2 xz, vec2 dx, vec2 dy, float strength, out float lostVar) {
     g += a.xy * slope * cos(ph) * vis;
   }
   return g;
+}
+
+// Rain on the water: each drop's ring spreading and fading over about a second, cells about 0.6 m across, several
+// drops a second in each (more in heavier rain); their slopes on the normal, their splashes roughening it (E: for
+// the eye). uRain: 0 dry … 1 heavy rain (about 8 mm/h).
+uniform float uRain;
+vec2 rainRings(vec2 xz, float pixel, out float rough) {
+  rough = 0.0;
+  if (uRain <= 0.0) return vec2(0.0);
+  vec2 g = vec2(0.0);
+  float fadeFar = 1.0 - smoothstep(0.03, 0.09, pixel);
+  for (int layer = 0; layer < 2; layer++) {
+    vec2 p = xz / 0.6 + float(layer) * vec2(0.37, 0.71);
+    vec2 cell = floor(p);
+    vec2 f = fract(p) - 0.5;
+    float r = hash(cell + float(layer) * 17.0);
+    vec2 c = vec2(hash(cell + 3.1), hash(cell + 7.7)) - 0.5;
+    float t = fract(uTime * (0.7 + 0.6 * r) + r * 9.0);
+    // Only some cells have a drop now: more in heavier rain.
+    float live = step(r, uRain * 0.9 + 0.1) ;
+    vec2 d = f - c * 0.5;
+    float dist = length(d);
+    float radius = t * 0.42;
+    float ring = exp(-pow((dist - radius) / 0.035, 2.0)) * (1.0 - t) * live;
+    g += (dist > 1e-4 ? d / dist : vec2(0.0)) * ring * 0.35 * fadeFar;
+    rough += live * (1.0 - t) * 0.5;
+  }
+  rough *= uRain;
+  return g * uRain;
 }
 
 vec3 skyLight(vec3 r, float rough) {
@@ -243,12 +324,24 @@ void main() {
     }
   }
   float dist = length(cameraPosition - vWorld);
-  // The pixel's steps across the water (m): the finest detail it can show, in each direction.
-  vec2 pdx = dFdx(vPlanar);
-  vec2 pdy = dFdy(vPlanar);
-  vec4 f = seaField(vPlanar);
+  // The pixel's footprint on the water (m): along the line of sight (stretched at a glancing view) and across it. From
+  // the distance and the view's angle, not from screen derivatives: those are constant over each of the mesh's
+  // triangles and jump at its edges, and a wave faded by them showed the mesh as a grid of lines.
+  vec3 toCam = cameraPosition - vWorld;
+  vec2 vd = -toCam.xz / max(length(toCam.xz), 1e-3);
+  float across = length(toCam) * uPixelAngle;
+  float alongF = across / max(abs(toCam.y) / max(length(toCam), 1e-3), 0.03);
+  vec2 pdx = vd * alongF;
+  vec2 pdy = vec2(-vd.y, vd.x) * across;
+  vec4 f;
   float amp[${N_COMP}];
-  amplitudes(vPlanar, amp);
+  if (vFar > 0.5) {
+    f = seaField(vPlanar);
+    amplitudes(vPlanar, amp);
+  } else {
+    f = vField;
+${Array.from({ length: AMP_SLOTS }, (_, t) => `    ${unpack4(t, `vAmp[${t}]`)}`).join('\n')}
+  }
   float chop = chopOf(f, amp);
   // Gerstner normal and crest compression (Jacobian) at this pixel; a component finer than the pixel fades out and
   // adds to the roughness.
@@ -256,23 +349,42 @@ void main() {
   float jac = 1.0;
   float h = 0.0;
   float lostVar = 0.0;
-  for (int i = 0; i < ${N_COMP}; i++) {
-    if (amp[i] < 1e-4) continue;
-    float k = uComp[i].z;
-    float lambda = 6.2831853 / k;
-    float fade = 1.0 - smoothstep(lambda * 0.15, lambda * 0.5, reach(uComp[i].xy, pdx, pdy));
-    float wa = k * amp[i];
+  // Simple water: the waves shorter than about 3 m (the first eight bands) are left to its ripple trains and add only
+  // to the roughness (the trains draw that scale anyway). A component finer than the pixel adds only to the roughness.
+${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
+    vec4 cw = uComp[${i}];
+    float wa = cw.z * amp[${i}];
+#if defined(WATER_HIGH) || ${i >= LOW_FIRST_PIXEL_WAVE ? 1 : 0}
+    float fade = 1.0 - smoothstep(uCompL[${i}].x, uCompL[${i}].y, reach(cw.xy, pdx, pdy));
     lostVar += 0.5 * wa * wa * (1.0 - fade);
-    h += amp[i] * sin(phaseOf(i, vPlanar));
-    if (fade <= 0.0) continue;
-    float ph = phaseOf(i, vPlanar);
-    float c = cos(ph);
-    float s = sin(ph);
-    n.x -= uComp[i].x * wa * c * fade;
-    n.z -= uComp[i].y * wa * c * fade;
-    n.y -= chop * wa * s * fade;
-    jac -= chop * wa * s * fade;
-  }
+    if (fade > 0.0) {
+      float ph = cw.z * dot(cw.xy, vPlanar - uWaveOrigin) + cw.w;
+      float s = sin(ph) * fade;
+      float c = cos(ph) * fade;
+      h += amp[${i}] * s;
+      n.x -= cw.x * wa * c;
+      n.z -= cw.y * wa * c;
+      n.y -= chop * wa * s;
+      jac -= chop * wa * s;
+    }
+#else
+    lostVar += 0.5 * wa * wa;
+#endif
+  }`)}
+#ifdef WAKE_MAP
+  // The boats' wakes: their waves tilt the surface (the slope of this frame's wake heights), their slick calms it.
+  vec2 wuv = wakeUV(vPlanar);
+  float wEdge = wakeEdge(wuv);
+  vec4 wake = texture2D(uWake, wuv) * wEdge;
+  float wt = uWakeBox.w / uWakeBox.z;
+  float hE = texture2D(uWakeH, wuv + vec2(wt, 0.0)).r;
+  float hW = texture2D(uWakeH, wuv - vec2(wt, 0.0)).r;
+  float hN = texture2D(uWakeH, wuv + vec2(0.0, wt)).r;
+  float hS = texture2D(uWakeH, wuv - vec2(0.0, wt)).r;
+  // +v is north (−z): dh/dz = −(hN − hS) / 2·texel.
+  n.x -= (hE - hW) / (2.0 * uWakeBox.w) * wEdge;
+  n.z += (hN - hS) / (2.0 * uWakeBox.w) * wEdge;
+#endif
   n = normalize(n);
   // Puffs: darker, rougher water ("cat's paws"), as sailors read gusts on the surface.
   float puff = 0.0;
@@ -288,10 +400,19 @@ void main() {
   // weaker ripple (the wind's own streaks) keep the surface from looking uniform.
   float patches = 0.75 + 0.5 * noise(vWorld.xz * 0.025 + uWindTo * uTime * 0.04);
   float strength = uRipple * patches * (1.0 + 0.9 * puff + 0.6 * steep);
+#ifdef WAKE_MAP
+  // A slick: the water a hull has smoothed carries fewer ripples (a glassy lane behind every boat, E).
+  strength *= 1.0 - 0.65 * wake.g;
+#endif
   float rippleLost;
   vec2 g = ripples(vWorld.xz, pdx, pdy, strength, rippleLost);
   n = normalize(n + vec3(-g.x, 0.0, -g.y));
   lostVar += rippleLost;
+  // Rain: rings on the surface near, a rougher, duller sheen everywhere.
+  float rainRough;
+  vec2 rg = rainRings(vPlanar, length(pdx) + length(pdy), rainRough);
+  n = normalize(n + vec3(rg.x, 0.0, rg.y));
+  lostVar += 0.02 * rainRough + 0.01 * uRain;
   // Roughness (GGX alpha) from the slopes the pixel cannot show.
   float rough = clamp(0.035 + 1.4 * sqrt(lostVar), 0.035, 0.45);
   vec3 viewDir = normalize(cameraPosition - vWorld);
@@ -408,6 +529,14 @@ void main() {
     float lap = noise(vPlanar * 1.4 + vec2(uTime * 0.35, -uTime * 0.2)) + 0.35 * sin(uTime * 1.2 + dot(vPlanar, vec2(0.21, 0.17)));
     foam = max(foam, wash * smoothstep(0.45, 0.95, lap));
   }
+#ifdef WAKE_MAP
+  // The wakes' foam, broken into bubbles and streaks anchored to the water.
+  // Three octaves on rotated grids (one grid thresholded shows its squares), the finest smallest bubbles.
+  vec2 q1 = mat2(0.80, -0.60, 0.60, 0.80) * vPlanar;
+  vec2 q2 = mat2(0.34, 0.94, -0.94, 0.34) * vPlanar;
+  float wBreak = noise(q1 * 1.6) * 0.5 + noise(q2 * 4.1 + 7.0) * 0.3 + noise(q1.yx * 10.3 + 3.0) * 0.2;
+  foam = max(foam, 0.8 * wake.r * smoothstep(0.45 - 0.35 * wake.r, 0.9, wBreak + 0.25 * wake.r));
+#endif
   col = mix(col, vec3(0.92, 0.95, 0.96) * (0.35 + 0.65 * uLight), foam * (0.3 + 0.7 * near));
   float fog = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
   gl_FragColor = vec4(mix(col, uFogColor, fog), 1.0);
@@ -523,6 +652,12 @@ export class Water {
         uReflect: { value: null },
         uReflectMatrix: { value: new THREE.Matrix4() },
         uReflectOn: { value: 0 },
+        uRain: { value: 0 },
+        uCompL: { value: Array.from({ length: N_COMP }, () => new THREE.Vector2(1, 2)) },
+        uPixelAngle: { value: 0.001 },
+        uWake: { value: null },
+        uWakeH: { value: null },
+        uWakeBox: { value: new THREE.Vector4(0, 0, 1, 1) },
         // Estuary mud and sand seen through a little water (E).
         uBedColour: { value: new THREE.Color(0x6a6440) },
       },
@@ -580,6 +715,31 @@ export class Water {
   }
 
   /** The wave uniforms (the same objects), for things drawn on the surface that must move with it. */
+  /** Rain on the water (mm/h): rings where the drops land, a duller sheen. */
+  setRain(mmH: number): void {
+    this.material.uniforms.uRain!.value = Math.min(1, Math.max(0, mmH / 8));
+  }
+
+  /** Draw the boats' wakes from the wake map (src/render/wakeMap.ts); undefined: none (the trails draw themselves). */
+  setWakeMap(map: { uniforms: { uWake: THREE.IUniform; uWakeH: THREE.IUniform; uWakeBox: THREE.IUniform } } | undefined): void {
+    const u = this.material.uniforms;
+    const d = this.material.defines as Record<string, unknown>;
+    if (map) {
+      // The map's own uniform objects: it swaps its textures each frame.
+      u.uWake = map.uniforms.uWake;
+      u.uWakeH = map.uniforms.uWakeH;
+      u.uWakeBox = map.uniforms.uWakeBox;
+    }
+    if (!!d.WAKE_MAP === !!map) return;
+    if (map) d.WAKE_MAP = 1;
+    else delete d.WAKE_MAP;
+    this.material.needsUpdate = true;
+  }
+
+  get wakeMapOn(): boolean {
+    return !!(this.material.defines as Record<string, unknown>).WAKE_MAP;
+  }
+
   get seaUniforms(): Record<'uTime' | 'uComp' | 'uWaveOrigin' | 'uField' | 'uFieldKnot', THREE.IUniform> {
     const u = this.material.uniforms;
     return { uTime: u.uTime!, uComp: u.uComp!, uWaveOrigin: u.uWaveOrigin!, uField: u.uField!, uFieldKnot: u.uFieldKnot! };
@@ -825,10 +985,13 @@ export class Water {
     const e0 = this.knotI * KNOT_M;
     const n0 = this.knotJ * KNOT_M;
     const u = this.material.uniforms.uComp!.value as THREE.Vector4[];
+    const ul = this.material.uniforms.uCompL!.value as THREE.Vector2[];
     for (let i = 0; i < N_COMP; i++) {
       const c = comps[i]!;
       const ph = c.phase + c.k * (c.dn * n0 + c.de * e0) - c.omega * t;
       u[i]!.set(c.de, -c.dn, c.k, ph - 2 * Math.PI * Math.floor(ph / (2 * Math.PI)));
+      const lambda = (2 * Math.PI) / c.k;
+      ul[i]!.set(0.15 * lambda, 0.5 * lambda);
     }
     (this.material.uniforms.uWaveOrigin!.value as THREE.Vector2).set(e0, -n0);
   }
@@ -860,8 +1023,10 @@ export class Water {
     this.fieldTex.needsUpdate = true;
   }
 
-  update(time: number, camera: THREE.Camera): void {
+  update(time: number, camera: THREE.Camera, bufferHeight = 720): void {
     this.material.uniforms.uTime!.value = time;
+    const fov = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? (camera as THREE.PerspectiveCamera).fov : 55;
+    this.material.uniforms.uPixelAngle!.value = (2 * Math.tan(((fov * Math.PI) / 180) / 2)) / Math.max(1, bufferHeight);
     this.mesh.position.set(camera.position.x, 0, camera.position.z);
     this.farMesh.position.x = camera.position.x;
     this.farMesh.position.z = camera.position.z;

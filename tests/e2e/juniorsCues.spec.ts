@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 /**
- * Juniors round, hard rule: presets change beauty, never cues. At every preset (Smooth, Balanced, Ultra) the picture
+ * Juniors round, hard rule: presets change beauty, never cues. At every preset (Low, Medium, High, Ultra, Cinematic) the picture
  * keeps the sails, telltales, heel, wake and bow wave, the gusts on the water, the masthead burgee, the marks and the
  * other boats; the gust outlines (a teaching aid) can be switched off without touching the gusts drawn on the water.
  * Software rendering here: the frame loop runs slowly, so waits are on the app's state.
@@ -24,7 +24,7 @@ test('every sailing cue is drawn at every graphics preset, and the gust outlines
     });
     window.__squib!.advance(60);
   });
-  for (const label of ['Smooth', 'Balanced', 'Ultra']) {
+  for (const label of ['Low', 'Medium', 'High', 'Ultra', 'Cinematic']) {
     await page.evaluate(() => window.__squib!.controller.toggleSettings(true));
     await page.getByRole('radio', { name: label, exact: true }).click();
     await page.evaluate(() => window.__squib!.controller.toggleSettings(false));

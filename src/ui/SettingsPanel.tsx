@@ -14,9 +14,11 @@ import { FEATURE_FLAGS, FLAG_ORDER, flagSetting } from '../app/flags';
 import { exportProgress, restoreProgress } from '../app/progressBackup';
 
 const PRESET_INFO: Record<GraphicsPreset, { label: string; note: string }> = {
-  performance: { label: 'Smooth', note: 'For school laptops, tablets and older computers: every sailing cue (gusts on the water, sails, telltales, wake) at a lower resolution, with simpler water, shadows and scenery.' },
-  balanced: { label: 'Balanced', note: 'The sky and, in calm water, the shore and boats reflected; foam and spray, haze, shadows over the town and woods.' },
-  ultra: { label: 'Ultra', note: 'As Balanced, with sharper reflections and shadows, soft shadows where surfaces meet, drawn at full sharpness on high-density screens.' },
+  performance: { label: 'Low', note: 'For school laptops, tablets and older computers: every sailing cue (gusts on the water, sails, telltales, wake) at a lower resolution, with simpler water, shadows and scenery.' },
+  medium: { label: 'Medium', note: 'For integrated graphics: the detailed water and scenery, and every vessel’s wake lingering on the water and drifting with the tide, without reflections of the shore.' },
+  balanced: { label: 'High', note: 'The sky and, in calm water, the shore and boats reflected; lingering wakes, foam and spray, haze, shadows over the town and woods.' },
+  ultra: { label: 'Ultra', note: 'As High, with sharper reflections, wakes and shadows, soft shadows where surfaces meet, drawn at full sharpness on high-density screens.' },
+  cinematic: { label: 'Cinematic', note: 'For a capable graphics card, replays and pictures: everything at full resolution, reflections included, with bloom round the brightest light.' },
 };
 
 /**
@@ -87,7 +89,8 @@ export function SettingsPanel({ ctl, ui, onClose }: { ctl: SimController; ui: Ui
               </label>
               <label>
                 Reflections in calm water
-                <select value={g.water === 'high' ? g.reflections : 'off'} disabled={g.water !== 'high'} onChange={(e) => setG({ reflections: e.target.value as 'off' | 'low' | 'high' })}>
+                <select value={g.water === 'high' ? g.reflections : 'off'} disabled={g.water !== 'high'} onChange={(e) => setG({ reflections: e.target.value as 'off' | 'low' | 'high' | 'full' })}>
+                  <option value="full">Full: the shore and boats mirrored at full resolution (costs most)</option>
                   <option value="high">Sharp: the shore and boats mirrored (costs more)</option>
                   <option value="low">Soft</option>
                   <option value="off">Off: the sky only</option>
@@ -111,8 +114,19 @@ export function SettingsPanel({ ctl, ui, onClose }: { ctl: SimController; ui: Ui
                 <input type="checkbox" checked={g.ambientOcclusion} onChange={(e) => setG({ ambientOcclusion: e.target.checked })} data-testid="gfx-ao" /> Soft shadows where
                 surfaces meet (ambient occlusion: eaves, corners, the cockpit; costs more)
               </label>
+              <label>
+                Wakes on the water
+                <select value={g.wakeMap} onChange={(e) => setG({ wakeMap: e.target.value as 'off' | 'standard' | 'fine' })} data-testid="gfx-wakemap">
+                  <option value="fine">Lingering, fine: every vessel’s wake drifts with the tide and crosses the others (costs more)</option>
+                  <option value="standard">Lingering</option>
+                  <option value="off">Simple: each boat’s trail only</option>
+                </select>
+              </label>
               <label className="check">
                 <input type="checkbox" checked={g.hullFoam} onChange={(e) => setG({ hullFoam: e.target.checked })} /> Foam round the hull and the bow wave
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={g.bloom} onChange={(e) => setG({ bloom: e.target.checked })} data-testid="gfx-bloom" /> Bloom: the brightest light glows (the sun on the water, lamps at night; costs more)
               </label>
               <label className="check">
                 <input type="checkbox" checked={g.spray} onChange={(e) => setG({ spray: e.target.checked })} /> Spray from the bow

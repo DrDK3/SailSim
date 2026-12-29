@@ -18,6 +18,7 @@ import { Water } from './water';
 import type { WaveField } from '../sim/env/waves';
 import { PlanarReflection } from './reflection';
 import { PostPipeline } from './post';
+import { WakeMap } from './wakeMap';
 import { WakeTrail, HullFoam, BowSpray } from './boatWater';
 import { SUN_THROUGH, VIEWPORT } from './materialFx';
 import { DEFAULT_CAMERA_MOTION, loadGraphics, pixelRatioFor, saveGraphics, type GraphicsSettings } from './graphics';
@@ -257,6 +258,10 @@ export class SceneView {
   private readonly reflection = new PlanarReflection();
   /** Finishing effects (post.ts), built when first switched on. */
   private post?: PostPipeline;
+  /** What the post pipeline was built with ('ao', 'bloom', 'ao+bloom'): rebuilt when that changes. */
+  private postKey = '';
+  /** Every vessel's wake persisting on the water (wakeMap.ts); undefined on the Low preset or without half-float targets. */
+  private wakeMap?: WakeMap;
   private readonly bufferSize = new THREE.Vector2();
   private baseFogDensity = FOG_DENSITY;
   private weather?: SceneWeather;
@@ -498,6 +503,9 @@ export class SceneView {
     this.dart = dart;
     this.depthAt = dart ? depthAt : undefined;
     if (dart) this.scene.add(dart.fixed, dart.floating, dart.labels);
+    // The vessels float on the drawn sea and trail their wakes into the wake map.
+    dart?.setWaterHeight((x, z) => this.water.heightAt(x, z));
+    dart?.setWakeMap(this.wakeMap, this.wakeMap ? this.water.seaUniforms : undefined);
     this.water.setMask(dart?.waterMask);
     this.water.setBed(dart?.bed);
     this.baseFogDensity = dart ? FOG_DENSITY_DART : FOG_DENSITY;
@@ -585,6 +593,7 @@ export class SceneView {
     this.fleet.setLight(light);
     this.clouds.set(cloud, lowCloud, day, this.sunDir, fog.color, Math.min(1, Math.max(0, (6000 - visibilityM) / 5000)), SUN_COLOUR, warm);
     this.rain.setRate(rainMmH);
+    this.water.setRain(rainMmH);
     this.renderer.toneMappingExposure = 0.9 * (0.75 + 0.25 * day);
     // The environment (reflections, image lighting) follows the sky; rebuilding it costs a few ms, so only
     // when the sun has moved or the cloud changed noticeably.
@@ -862,7 +871,33 @@ export class SceneView {
     this.water.setReflection(this.reflection.quality === 'off' ? null : this.reflection.target.texture, this.reflection.matrix);
     this.spray.enabled = g.spray;
     this.fleet.foamOn = g.hullFoam;
+    this.applyWakeMap(g.wakeMap ?? 'off');
     this.applyWeather();
+  }
+
+  /** The wake map at the preset's size, or none (each boat's trail drawn as a ribbon, the ferries' as flat Vs). */
+  private applyWakeMap(mode: 'off' | 'standard' | 'fine'): void {
+    if (mode === 'off' || !WakeMap.supported(this.renderer)) {
+      if (this.wakeMap) {
+        this.water.setWakeMap(undefined);
+        this.fleet.setWakeMap(undefined);
+        this.dart?.setWakeMap(undefined, undefined);
+        this.wakeMap.dispose();
+        this.wakeMap = undefined;
+      }
+      this.wake.mesh.visible = true;
+      return;
+    }
+    const size = mode === 'fine' ? { texels: 1024, metres: 512 } : { texels: 512, metres: 384 };
+    if (this.wakeMap) this.wakeMap.resize(size);
+    else {
+      this.wakeMap = new WakeMap(this.renderer, size);
+      this.wakeMap.add(this.wake);
+    }
+    this.wake.mesh.visible = false;
+    this.water.setWakeMap(this.wakeMap);
+    this.fleet.setWakeMap(this.wakeMap);
+    this.dart?.setWakeMap(this.wakeMap, this.water.seaUniforms);
   }
 
   /** The drawing resolution (the preset's, times the dynamic scale) changed and is applied at the next draw. */
@@ -934,7 +969,9 @@ export class SceneView {
 
   /** Which sailing cues are drawn this frame (src/render/cueAudit.ts). */
   cueAudit(): CueAudit {
-    return auditCues(this.scene, this.water.drawnPuffs().length, this.cues?.heel ?? 0);
+    // The wake through the wake map: the boat's trail is in it, it has points, and the water shown reads the map.
+    const inMap = !!this.wakeMap?.has(this.wake) && this.wake.geo.drawRange.count > 0 && this.water.wakeMapOn && this.water.mesh.visible;
+    return auditCues(this.scene, this.water.drawnPuffs().length, this.cues?.heel ?? 0, inMap);
   }
 
   /** Shader programs compiled so far (a rise in a frame means it compiled new ones: a stall the device check reports). */
@@ -1048,7 +1085,7 @@ export class SceneView {
     this.updateSunThrough(time);
     if (this.materialFix === 'simple-materials') this.simplifyMaterials(this.scene);
     this.sun.update(this.boatRoot.position);
-    this.water.update(time, this.camera);
+    this.water.update(time, this.camera, this.renderer.getDrawingBufferSize(this.bufferSize).y);
     // Clouds and rain drift with the wind (Three.js xz direction the air moves to).
     const windTo = curr.twdGround + Math.PI;
     const wx = Math.sin(windTo) * curr.twsGround;
@@ -1067,13 +1104,31 @@ export class SceneView {
       this.course.update(env.course.nextLeg, env.course.phase, env.course.showLabels, time, { height: (cx, cz) => this.water.heightAt(cx, cz), dt: frameDt });
     }
     if (env?.fleet && this.fleet.count) this.fleet.update(env.fleet.prev, env.fleet.curr, alpha, time, frameDt, (fx, fz) => this.water.heightAt(fx, fz), env.fleet.showLabels, felt);
+    if (this.wakeMap) {
+      // Every trail is up to date: draw them into the map, the old one carried by the stream. The map is centred on
+      // the water the camera looks at (where its line of sight meets the sea, at most a third of the map ahead), so a
+      // high camera looking down the harbour holds the wakes it sees, not those behind it.
+      const cam = this.camera.position;
+      const look = this.camera.getWorldDirection(SCREEN_SCRATCH);
+      const reach = this.wakeMap.metres / 3;
+      const ahead = look.y < -0.02 ? Math.min(reach, (Math.max(0, cam.y) / -look.y) * Math.hypot(look.x, look.z)) : reach;
+      const flat = Math.hypot(look.x, look.z) || 1;
+      const cx = cam.x + (look.x / flat) * ahead;
+      const cz = cam.z + (look.z / flat) * ahead;
+      const st = env?.dart?.stream ? env.dart.stream(-cz, cx) : { n: 0, e: 0 };
+      this.wakeMap.update(cx, cz, frameDt, { x: st.e, z: -st.n });
+    }
     this.drawReflection();
     VIEWPORT.uViewportH.value = this.renderer.getDrawingBufferSize(this.bufferSize).y;
     this.clearMasthead();
-    if (this.graphics.ambientOcclusion) {
-      this.post ??= new PostPipeline(this.renderer, this.scene, this.camera);
-      this.post.render(frameDt);
-    } else this.renderer.render(this.scene, this.camera);
+    const postKey = [this.graphics.ambientOcclusion ? 'ao' : '', this.graphics.bloom ? 'bloom' : ''].filter(Boolean).join('+');
+    if (postKey !== this.postKey) {
+      this.post?.dispose();
+      this.post = postKey ? new PostPipeline(this.renderer, this.scene, this.camera, { ao: this.graphics.ambientOcclusion, bloom: !!this.graphics.bloom }) : undefined;
+      this.postKey = postKey;
+    }
+    if (this.post) this.post.render(frameDt);
+    else this.renderer.render(this.scene, this.camera);
     // Labels hidden for this draw only: each part of the scene sets its labels' visibility again next frame.
     for (const l of this.labelsHidden) l.visible = true;
   }

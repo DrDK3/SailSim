@@ -1,13 +1,14 @@
 /**
- * Graphics settings: three presets (Performance, Balanced, Ultra) and the individual options they set, kept in
- * the browser (per viewer). Most options apply at once; the scenery detail and the shadow technique are chosen
+ * Graphics settings: five presets (Low, Medium, High, Ultra, Cinematic; owner, 29 Dec 2026) and the individual options
+ * they set, kept in the browser (per viewer). The stored keys of the first three are those of the presets before
+ * (performance, balanced, ultra), so saved settings still load: Low is the old Smooth, High the old Balanced. Most options apply at once; the scenery detail and the shadow technique are chosen
  * when the 3D view is built, so changing them asks for a reload. Visual only: nothing here touches the physics.
  *
  * The default is Balanced on a real graphics card and Performance on a software renderer (CI, a machine with
  * no GPU). `?quality=low|high` in the address still forces the scenery and shadows (tests and screenshots).
  */
 
-export type GraphicsPreset = 'performance' | 'balanced' | 'ultra';
+export type GraphicsPreset = 'performance' | 'medium' | 'balanced' | 'ultra' | 'cinematic';
 
 export interface GraphicsSettings {
   preset: GraphicsPreset | 'custom';
@@ -23,9 +24,17 @@ export interface GraphicsSettings {
   water: 'low' | 'high';
   /**
    * Reflections of the shore, the boats and the sky in calm water (reflection.ts; needs detailed water): the scene
-   * drawn a second time, at a third ('low') or half ('high') of the resolution.
+   * drawn a second time, at a third ('low'), half ('high') or all ('full') of the resolution.
    */
-  reflections: 'off' | 'low' | 'high';
+  reflections: 'off' | 'low' | 'high' | 'full';
+  /**
+   * The wake map (wakeMap.ts): every vessel's foam and slick persisting and drifting with the stream, their wake waves
+   * adding up where they cross; 'standard' 384 m round the camera at 0.75 m, 'fine' 512 m at 0.5 m. Off: each boat's
+   * trail drawn as a ribbon, the ferries' as a flat V.
+   */
+  wakeMap: 'off' | 'standard' | 'fine';
+  /** Bloom: the brightest light (the sun's glitter on the water, lamps at night) glowing into its surroundings. */
+  bloom: boolean;
   /** Ambient occlusion: soft darkening where surfaces meet (post.ts), a post-processing pass. */
   ambientOcclusion: boolean;
   /** Foam round the hull, the bow wave and the wake's foam texture. */
@@ -44,16 +53,23 @@ export const PRESETS: Record<GraphicsPreset, Omit<GraphicsSettings, 'preset' | '
    * few vector operations a frame) and the bow spray (a fresh-wind cue) are on here too; both measured with
    * tools/gfx-bench.mjs before and after (docs/JUNIORS_REPORT.md §2).
    */
-  performance: { resolutionScale: 0.75, maxPixelRatio: 1, scenery: 'low', shadows: 'standard', water: 'low', reflections: 'off', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true },
-  balanced: { resolutionScale: 1, maxPixelRatio: 1.5, scenery: 'high', shadows: 'standard', water: 'high', reflections: 'low', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true },
-  ultra: { resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'high', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true },
+  performance: { resolutionScale: 0.75, maxPixelRatio: 1, scenery: 'low', shadows: 'standard', water: 'low', reflections: 'off', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'off', bloom: false },
+  /** Integrated graphics: the detailed water and scenery and the wake map, without the second drawing for reflections. */
+  medium: { resolutionScale: 0.9, maxPixelRatio: 1.25, scenery: 'high', shadows: 'standard', water: 'high', reflections: 'off', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'standard', bloom: false },
+  balanced: { resolutionScale: 1, maxPixelRatio: 1.5, scenery: 'high', shadows: 'standard', water: 'high', reflections: 'low', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'standard', bloom: false },
+  ultra: { resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'high', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'fine', bloom: false },
+  /** For a capable graphics card, replays and pictures: everything at full resolution, with bloom. */
+  cinematic: { resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'full', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'fine', bloom: true },
 };
 
 /**
- * What the presets are called on screen (juniors round): the lowest is "Smooth", so it does not sound like a
- * downgrade. The stored keys are unchanged, so saved settings still load.
+ * What the presets are called on screen (owner, 29 Dec 2026: Low, Medium, High, Ultra, Cinematic; the juniors round's
+ * "Smooth" for the lowest gives way to the owner's names). The stored keys are unchanged, so saved settings still load.
  */
-export const PRESET_LABELS: Record<GraphicsPreset, string> = { performance: 'Smooth', balanced: 'Balanced', ultra: 'Ultra' };
+export const PRESET_LABELS: Record<GraphicsPreset, string> = { performance: 'Low', medium: 'Medium', balanced: 'High', ultra: 'Ultra', cinematic: 'Cinematic' };
+
+/** The presets from the most to the least demanding (the automatic step down when frames run slow). */
+export const PRESET_ORDER: GraphicsPreset[] = ['cinematic', 'ultra', 'balanced', 'medium', 'performance'];
 
 export const presetLabel = (p: string): string => PRESET_LABELS[p as GraphicsPreset] ?? p;
 
@@ -98,7 +114,10 @@ export function loadGraphics(rendererName: string): GraphicsSettings {
     scenery: r.scenery === 'low' || r.scenery === 'high' ? r.scenery : base.scenery,
     shadows: r.shadows === 'standard' || r.shadows === 'fine' ? r.shadows : base.shadows,
     water: r.water === 'low' || r.water === 'high' ? r.water : base.water,
-    reflections: r.reflections === 'off' || r.reflections === 'low' || r.reflections === 'high' ? r.reflections : base.reflections,
+    reflections: r.reflections === 'off' || r.reflections === 'low' || r.reflections === 'high' || r.reflections === 'full' ? r.reflections : base.reflections,
+    // Saved before the wake map and bloom: as their preset has them now.
+    wakeMap: r.wakeMap === 'off' || r.wakeMap === 'standard' || r.wakeMap === 'fine' ? r.wakeMap : (PRESETS[r.preset as GraphicsPreset] ?? base).wakeMap,
+    bloom: typeof r.bloom === 'boolean' ? r.bloom : (PRESETS[r.preset as GraphicsPreset] ?? base).bloom,
     ambientOcclusion: typeof r.ambientOcclusion === 'boolean' ? r.ambientOcclusion : base.ambientOcclusion,
     hullFoam: typeof r.hullFoam === 'boolean' ? r.hullFoam : base.hullFoam,
     spray: typeof r.spray === 'boolean' ? r.spray : base.spray,

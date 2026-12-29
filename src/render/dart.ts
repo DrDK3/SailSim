@@ -40,6 +40,8 @@ import { buildRdycClub, buildRdycPines, buildRdycPontoonGear, rdycForeshore, rdy
 import { buildRoyalDart, passengerPierAsDrawn, type RoyalDart } from './royalDart';
 import { MASK_MARGIN_M } from './water';
 import { Kit, NOSS, WIN, battlements, buildExtra, corniceBalustrade, insetRingAdaptive, landmarkFor, longAxisDeg, simplifyRing, type Look, notABuilding } from './landmarks';
+import type { WakeMap } from './wakeMap';
+import type { SeaUniforms } from './boatWater';
 
 /**
  * The River Dart scene, built from public/geo (see docs/GEODATA.md). Vertical frame: the water surface stays
@@ -138,6 +140,16 @@ export class DartScene {
   private readonly berths: readonly Berth[] = [];
   private readonly buoys?: THREE.InstancedMesh;
   private readonly traffic = new TrafficView();
+
+  /** The wake map the vessels trail into, and the sea's uniforms (src/render/wakeMap.ts); undefined: their flat Vs. */
+  setWakeMap(map: WakeMap | undefined, sea: SeaUniforms | undefined): void {
+    this.traffic.setWakeMap(map, sea);
+  }
+
+  /** The drawn sea's height at a Three.js (x, z), for the vessels to float on. */
+  setWaterHeight(h: ((x: number, z: number) => number) | undefined): void {
+    this.traffic.waterHeight = h;
+  }
   private readonly markLights: { mesh: THREE.Mesh; period: number; flashes: number }[] = [];
   private lastMooringUpdate = -Infinity;
   private readonly features?: DartFeatures;

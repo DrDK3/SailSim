@@ -9,6 +9,9 @@ import { droopFlag, flagDroop, flagYaw, yawOnStaff } from './vane';
 import { flagSwing, trueWindAt, type WindAt } from './flagMotion';
 import { Exhaust } from './railway';
 import { longAxisDeg } from './landmarks';
+import { WakeTrail, type SeaUniforms, type TrailHull } from './boatWater';
+import type { WakeMap } from './wakeMap';
+import { easeRide, orientBoat, rideWaves, type WaveRide } from './frames';
 
 /**
  * River traffic as 3D vessels (positions and manoeuvres from src/sim/env/traffic.ts), modelled with the vessel
@@ -1080,12 +1083,38 @@ interface Entry {
   load?: DeckLoad;
   ensigns: THREE.Object3D[];
   wakes: THREE.Mesh[];
+  /** Her trail in the wake map (when there is one): foam, slick and her wake's waves. */
+  trail?: WakeTrail;
+  /** How she floats on the drawn sea (heave, pitch, roll). */
+  ride: WaveRide;
+  rideStarted: boolean;
   /** Each vessel's (and her tug's) group of navigation lights (src/render/navLights.ts). */
   lights: THREE.Object3D[];
   seen: number;
 }
 
 const LABEL_RANGE_M = 900;
+const RIDE_SCRATCH: WaveRide = { heave: 0, pitch: 0, roll: 0 };
+
+/**
+ * A vessel's wake (E, for the eye, from photographs): her stern half her length aft, her half-beam, waves about 0.6%
+ * of her length high at her hull speed (Froude number 0.4; a planing RIB's is lower and her wake whiter), a
+ * propeller's wash whiter than a sailing hull's, the arms spreading up to about her own length and 20 m. A motor
+ * vessel's wash is full by about 3 m/s (6 kn) whatever her length: a ferry crossing at 4 kn churns the water white,
+ * though her hull speed is far above that.
+ */
+export function trailHull(s: Pick<VesselState, 'kind' | 'length' | 'beam'>): TrailHull {
+  const motor = s.kind !== 'yacht';
+  const planing = s.kind === 'rib';
+  return {
+    sternOffset: s.length * 0.48,
+    halfBeam: s.beam / 2,
+    waveHeight: (planing ? 0.004 : 0.006) * s.length * (s.kind === 'paddle-steamer' ? 1.4 : 1),
+    fullSpeed: Math.min(0.4 * Math.sqrt(9.80665 * s.length), motor ? 3 : 4.5),
+    foam: planing ? 2.4 : motor ? 1.8 : 1.1,
+    maxHalfWidth: Math.min(60, s.length + 20),
+  };
+}
 
 export class TrafficView {
   readonly group = new THREE.Group();
@@ -1206,7 +1235,7 @@ export class TrafficView {
     const load = layout ? new DeckLoad(layout, seed) : undefined;
     if (load) body.add(load.group);
     this.group.add(root);
-    return { root, body, tug, label, ramps, barriers, load, ensigns, wakes, lights, seen: 0 };
+    return { root, body, tug, label, ramps, barriers, load, ensigns, wakes, lights, seen: 0, ride: { heave: 0, pitch: 0, roll: 0 }, rideStarted: false };
   }
 
   /** Daylight 0 (night) … 1 (day): navigation lights come on at dusk. */
@@ -1219,6 +1248,25 @@ export class TrafficView {
 
   /** The ground (m ODN) at (e, n): the ferries' cars and passengers follow it up the slips. */
   ground?: (e: number, n: number) => number;
+
+  /**
+   * The wake map (src/render/wakeMap.ts) and the sea's uniforms: each vessel under way trails a wake into it (her
+   * flat foam V is hidden then). Undefined: the V alone, as before.
+   */
+  setWakeMap(map: WakeMap | undefined, sea: SeaUniforms | undefined): void {
+    if (map === this.wakeMap) return;
+    for (const e of this.entries.values()) {
+      if (e.trail) this.wakeMap?.remove(e.trail);
+      e.trail = undefined;
+    }
+    this.wakeMap = map;
+    this.sea = sea;
+  }
+  private wakeMap?: WakeMap;
+  private sea?: SeaUniforms;
+
+  /** The drawn sea's height at a Three.js (x, z): the vessels float on it. Without it they bob on a flat sea. */
+  waterHeight?: (x: number, z: number) => number;
 
   /** The labels, for decluttering with the place labels. */
   labels(): THREE.Sprite[] {
@@ -1240,7 +1288,15 @@ export class TrafficView {
       }
       e.seen = stamp;
       e.root.visible = true;
-      const bob = 0.04 * Math.sin(time * 1.3 + s.e * 0.1);
+      // On the drawn sea (heave, pitch and roll over her length: a long hull rides short chop flat), or a gentle bob.
+      const wh = this.waterHeight;
+      let bob = 0.04 * Math.sin(time * 1.3 + s.e * 0.1);
+      if (wh && s.kind !== 'floating-bridge') {
+        const dt = this.lastTime === undefined ? 0 : Math.min(0.25, Math.max(0, time - this.lastTime));
+        easeRide(e.ride, rideWaves(wh, s.e, -s.n, s.heading, RIDE_SCRATCH, Math.max(1, s.length / 5.8)), dt, !e.rideStarted);
+        e.rideStarted = true;
+        bob = e.ride.heave;
+      }
       e.root.position.set(s.e, bob, -s.n);
       // A cable ferry is double-ended and never turns: her cabin stays on the same side whichever way she crosses.
       let hdg = s.heading;
@@ -1249,7 +1305,8 @@ export class TrafficView {
         hdg = r ? Math.atan2(r.b[0] - r.a[0], r.b[1] - r.a[1]) : ((s.heading % Math.PI) + Math.PI) % Math.PI;
         this.updateCables(s, waterLevel);
       }
-      e.root.rotation.set(0.01 * Math.sin(time * 0.9 + s.n), -hdg, 0.012 * Math.sin(time * 1.1 + s.e));
+      if (wh && e.rideStarted && s.kind !== 'floating-bridge') orientBoat(e.root, hdg, e.ride.roll, e.ride.pitch);
+      else e.root.rotation.set(0.01 * Math.sin(time * 0.9 + s.n), -hdg, 0.012 * Math.sin(time * 1.1 + s.e));
       for (const r of e.ramps) {
         // Down onto the slip (tilted below the deck) when loading; raised for the crossing.
         const end = r.name === 'ramp-bow' ? -1 : 1;
@@ -1286,7 +1343,18 @@ export class TrafficView {
       if (e.tug) e.tug.updateMatrixWorld();
       e.root.updateMatrixWorld();
       for (const l of e.lights) updateLights(l, camera, lit, this.lightLabels);
-      for (const w of e.wakes) (w.material as THREE.MeshBasicMaterial).opacity = Math.min(0.75, Math.max(0, (s.sog - 0.3) / 3));
+      if (this.wakeMap && this.sea && s.kind !== 'floating-bridge') {
+        if (!e.trail) {
+          e.trail = new WakeTrail(this.sea, trailHull(s));
+          e.trail.mesh.visible = false;
+          this.wakeMap.add(e.trail);
+        }
+        e.trail.update(e.root, s.sog, 0, time);
+      }
+      for (const w of e.wakes) {
+        w.visible = !e.trail;
+        (w.material as THREE.MeshBasicMaterial).opacity = Math.min(0.75, Math.max(0, (s.sog - 0.3) / 3));
+      }
       if (e.tug && s.tug) {
         e.tug.visible = true;
         e.tug.position.set(s.tug.e, bob, -s.tug.n);
@@ -1294,6 +1362,8 @@ export class TrafficView {
       }
       if (e.label) e.label.visible = showLabels && e.root.position.distanceTo(camera.position) < LABEL_RANGE_M;
     }
+    // Vessels out of sight this frame: their trails start afresh when they are seen again.
+    for (const e of this.entries.values()) if (e.seen !== stamp && e.trail) e.trail.clear();
     // The paddle steamer smokes from her funnel: thickly under way, a wisp alongside; it drifts downwind.
     const dt = this.lastTime === undefined ? 0 : Math.min(0.25, Math.max(0, time - this.lastTime));
     this.lastTime = time;
@@ -1311,6 +1381,11 @@ export class TrafficView {
       // Gone (a marina boat that has arrived, a seasonal ferry off service): remove it.
       this.group.remove(e.root);
       if (e.tug) this.group.remove(e.tug);
+      if (e.trail) {
+        this.wakeMap?.remove(e.trail);
+        e.trail.geo.dispose();
+        (e.trail.mesh.material as THREE.Material).dispose();
+      }
       this.entries.delete(id);
     }
   }

@@ -12,7 +12,10 @@ export interface CueAudit {
   telltales: number;
   /** The boat's roll in the picture differs from upright when the physics heels her (rad, from the boat's pose). */
   heelDrawn: number;
-  /** Wake behind the boat, and the bow wave and hull foam (speed cues). */
+  /**
+   * Wake behind the boat, and the bow wave and hull foam (speed cues). The wake is drawn either as its own ribbon or,
+   * from Medium up, through the wake map onto the water (src/render/wakeMap.ts): either counts.
+   */
   wake: boolean;
   bowWave: boolean;
   /** Puffs written to the water shader (cat's paws) this frame. */
@@ -34,10 +37,10 @@ function shown(o: THREE.Object3D): boolean {
   return true;
 }
 
-export function auditCues(scene: THREE.Scene, puffsDrawn: number, heelDrawn: number): CueAudit {
+export function auditCues(scene: THREE.Scene, puffsDrawn: number, heelDrawn: number, wakeInMap = false): CueAudit {
   let sails = 0;
   let telltales = 0;
-  let wake = false;
+  let wake = wakeInMap;
   let bowWave = false;
   let vane = false;
   let marks = 0;

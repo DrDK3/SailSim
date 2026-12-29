@@ -11,7 +11,8 @@ current document, the current one holds.
 | [CURRENT_SPEC.md](CURRENT_SPEC.md) | One-page, build-linked behaviour and evidence words |
 | [STATUS.md](STATUS.md) | What it does, how far to trust it, open decisions, what needs people |
 | [OUTSTANDING_ISSUES.md](OUTSTANDING_ISSUES.md) | Open issues by area ([archive](OUTSTANDING_ISSUES_ARCHIVE.md) for closed ones) |
-| [HANDOVER_23NOV_REPORT.md](HANDOVER_23NOV_REPORT.md) | The latest round: the design handover's 36 items |
+| [GRAPHICS_ROADMAP.md](GRAPHICS_ROADMAP.md) | The graphics fidelity programme (Dec 2026): the shared sea, the wake map, the five presets, the plan for the rest and the owner's decisions |
+| [HANDOVER_23NOV_REPORT.md](HANDOVER_23NOV_REPORT.md) | The design handover's 36 items (23 Nov 2026) |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Hosting, workflows, the release gate, costs |
 | [COST_LEDGER.md](COST_LEDGER.md) | Dated costs by kind (a template awaiting the owner's figures) |
 | [RACING.md](RACING.md) | Race committee, the judge's scope, the AI |

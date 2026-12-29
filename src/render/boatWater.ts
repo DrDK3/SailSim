@@ -38,6 +38,25 @@ export type SeaUniforms = Record<'uTime' | 'uComp' | 'uWaveOrigin' | 'uField' | 
 const FOAM = new THREE.Color(0.92, 0.95, 0.96);
 const KELVIN = Math.tan((19.47 * Math.PI) / 180);
 
+/**
+ * The hull a wake trails from (model frame: her stern `sternOffset` aft of the origin, +z), how wide she is at the
+ * waterline, how high her wake's waves stand at full speed and at what speed (m/s), how white her wake is (a
+ * propeller churns more than a sailing keelboat's hull) and how far its arms may spread (E: for the eye, from
+ * photographs of each kind).
+ */
+export interface TrailHull {
+  sternOffset: number;
+  halfBeam: number;
+  waveHeight: number;
+  fullSpeed: number;
+  foam: number;
+  maxHalfWidth: number;
+}
+export const SQUIB_TRAIL: TrailHull = { sternOffset: 2.55, halfBeam: 0.7, waveHeight: 0.05, fullSpeed: 2.6, foam: 1, maxHalfWidth: 28 };
+
+/** The trail's per-vertex attributes (shared by the visible ribbon and the wake map's stamps). */
+export const TRAIL_ATTRS = ['aAge', 'aLat', 'aSpeed', 'aStir', 'aHalf'] as const;
+
 const trailVertex = /* glsl */ `
 ${SEA_COMMON}
 ${SEA_DISPLACE}
@@ -69,6 +88,7 @@ void main() {
 const trailFragment = /* glsl */ `
 uniform float uTime;
 uniform float uLight;
+uniform float uBeam;
 uniform vec3 uFoam;
 varying float vAge;
 varying float vLat;
@@ -84,13 +104,13 @@ void main() {
   float lat = abs(vLat);
   float e = lat / max(vHalf, 1e-3);
   // The turbulent core: about the transom's width, slowly widening, boiling (noise anchored to the water).
-  float coreW = 0.55 + 0.09 * vAge;
+  float coreW = 0.55 * uBeam + 0.09 * vAge;
   float core = (1.0 - smoothstep(0.35 * coreW, coreW, lat)) * exp(-vAge / (5.0 + 3.0 * speedF)) * speedF * (0.8 + 0.4 * vStir);
   float boil = bwFbm(vXZ * 1.6 + vec2(uTime * 0.21, -uTime * 0.17));
   // A pale band of bubbles, brighter where the turbulence boils up.
   float coreFoam = core * mix(0.4, 1.0, smoothstep(0.35, 0.75, boil));
   // The slick: water the hull has smoothed, a wider, paler band that outlasts the bubbles.
-  float slickW = 0.9 + 0.12 * vAge;
+  float slickW = 0.9 * uBeam + 0.12 * vAge;
   float slick = (1.0 - smoothstep(0.6 * slickW, slickW, lat)) * exp(-vAge / 10.0) * speedF;
   // Kelvin lines at the edges: faint, broken, fading as they spread.
   float arms = smoothstep(0.8, 0.95, e) * (1.0 - smoothstep(0.95, 1.0, e)) * exp(-vAge / 5.0) * speedF;
@@ -114,25 +134,29 @@ interface TrailPoint {
   stir: number;
 }
 
-/** The wake: a trail through the stern's recent positions, lying on the waves. */
+/**
+ * The wake: a trail through the stern's recent positions, lying on the waves. With the wake map (src/render/wakeMap.ts)
+ * the same trail is drawn into the map instead (its foam and slick persist there and drift with the stream; its waves
+ * add to every other wake's), and the ribbon itself is hidden.
+ */
 export class WakeTrail {
   readonly mesh: THREE.Mesh;
   private readonly max = 220;
   /** Vertices across the trail (edge, arm, core edge, centre, …): each band lies on the waves, not on a chord. */
   private static readonly COLS = 7;
   private readonly points: TrailPoint[] = [];
-  private readonly geo = new THREE.BufferGeometry();
+  readonly geo = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
   private lastT = -1;
   private readonly stern = new THREE.Vector3();
   private readonly side = new THREE.Vector3();
   private readonly cols = new Float64Array(WakeTrail.COLS);
 
-  constructor(sea: SeaUniforms) {
+  constructor(sea: SeaUniforms, readonly hull: TrailHull = SQUIB_TRAIL) {
     const C = WakeTrail.COLS;
     const n = this.max * C;
     this.geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3));
-    for (const a of ['aAge', 'aLat', 'aSpeed', 'aStir', 'aHalf']) this.geo.setAttribute(a, new THREE.Float32BufferAttribute(new Float32Array(n), 1));
+    for (const a of TRAIL_ATTRS) this.geo.setAttribute(a, new THREE.Float32BufferAttribute(new Float32Array(n), 1));
     const idx: number[] = [];
     for (let i = 0; i < this.max - 1; i++) {
       for (let j = 0; j < C - 1; j++) {
@@ -145,7 +169,7 @@ export class WakeTrail {
     this.material = new THREE.ShaderMaterial({
       vertexShader: trailVertex,
       fragmentShader: trailFragment,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uLight: { value: 1 }, uFoam: { value: FOAM.clone() } }]),
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uLight: { value: 1 }, uFoam: { value: FOAM.clone() }, uBeam: { value: hull.halfBeam / SQUIB_TRAIL.halfBeam } }]),
       transparent: true,
       depthWrite: false,
       fog: true,
@@ -170,10 +194,10 @@ export class WakeTrail {
     if (time < this.lastT) this.points.length = 0; // restarted
     if (time - this.lastT >= 0.1) {
       this.lastT = time;
-      const stern = this.stern.set(0, 0, 2.55).applyQuaternion(boat.quaternion).add(boat.position);
-      // A jump (a restart, a new start position) begins a new trail.
+      const stern = this.stern.set(0, 0, this.hull.sternOffset).applyQuaternion(boat.quaternion).add(boat.position);
+      // A jump (a restart, a new start position, a vessel seen again) begins a new trail.
       const last = this.points[0];
-      if (last && Math.hypot(stern.x - last.x, stern.z - last.z) > 30) this.points.length = 0;
+      if (last && (Math.hypot(stern.x - last.x, stern.z - last.z) > 30 || time - last.t > 1)) this.points.length = 0;
       // Across the hull, level (heel does not tilt the trail).
       const side = this.side.set(1, 0, 0).applyQuaternion(boat.quaternion);
       side.y = 0;
@@ -194,9 +218,9 @@ export class WakeTrail {
       const p = this.points[i]!;
       const a = time - p.t;
       // Half-width: the hull's half-beam, then the Kelvin wedge as the water behind falls astern.
-      const w = Math.min(28, 0.7 + p.s * a * KELVIN);
+      const w = Math.min(this.hull.maxHalfWidth, this.hull.halfBeam + p.s * a * KELVIN);
       // Across: the edges and the arms near them, the slick's and core's edge, and the track itself.
-      const c = Math.min(0.85 * w, 1.0 + 0.12 * a);
+      const c = Math.min(0.85 * w, (this.hull.halfBeam / SQUIB_TRAIL.halfBeam) + 0.12 * a);
       cols[0] = -w;
       cols[1] = -0.9 * w;
       cols[2] = -c;
@@ -217,6 +241,12 @@ export class WakeTrail {
     }
     this.geo.setDrawRange(0, Math.max(0, n - 1) * (C - 1) * 6);
     for (const a of [pos, lat, age, spd, stir, half]) a.needsUpdate = true;
+  }
+
+  /** Forget the trail (a vessel gone out of sight: her wake is not drawn from where she was last seen). */
+  clear(): void {
+    this.points.length = 0;
+    this.geo.setDrawRange(0, 0);
   }
 }
 

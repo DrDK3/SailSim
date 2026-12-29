@@ -12,6 +12,8 @@ Measurements were taken in the development container: Chromium with **software W
 - physics, 21 boats: 0.43 ms mean, 1.07 ms p99;
 - full race with 20 AI boats: 0.96–1.01 ms mean, 2.83–3.02 ms p99.
 
+**With the boats feeling the waves** (29 Dec 2026, [GRAPHICS_ROADMAP.md](GRAPHICS_ROADMAP.md) §1.1; `WAVES=0 npm run perf` for without): the full race with 20 AI boats measured 1.38 ms mean with waves and 1.22 ms without on the same machine, within the 1.5 ms budget. The hull filter is prepared once a step for all four Runge-Kutta stages, and the wave amplitudes are refreshed every 10 steps.
+
 Phase 6 did not change the physics or the AI, so the difference from Phase 5 is run-to-run variation on this shared machine. The determinism hash of a 7-boat, 400 s race on the River Dart is unchanged after the Phase 6 changes, including the packed grids (§2).
 
 ## 1b. Keeping up with real time, GPU memory and lost contexts (review Package 1, 3 Nov 2026)
@@ -19,7 +21,7 @@ Phase 6 did not change the physics or the AI, so the difference from Phase 5 is 
 - **Running slow (review PH-5):** each frame advances the simulation by at most 0.1 s and 12 steps. On a slow device it therefore runs slower than the clock.
   - The controller measures the share of real time simulated over windows of 3 s of wall time. The frame after a hidden tab returns is left out.
   - Under 90%, a pill below the toolbar says so ("Running slow: 70% of real time"). It is click-through.
-  - After two slow windows in a row, the graphics step down one preset (Ultra → Balanced → Performance), at most every 30 s. The step-down is not saved.
+  - After two slow windows in a row, the graphics step down one preset (Cinematic → Ultra → High → Medium → Low since 29 Dec 2026; Ultra → Balanced → Performance before), at most every 30 s. The step-down is not saved.
   - It stops once the user chooses graphics themselves, and can be switched off in Graphics and sound.
   - Races stay fair: every boat slows together.
 - **GPU memory (review GR-2):** a course or a fleet boat removed from the scene now gives back its geometries and textures (`src/render/dispose.ts`).
