@@ -159,6 +159,8 @@ export class FleetView {
     frameDt: number,
     waterHeight: (x: number, z: number) => number,
     showLabels: boolean,
+    /** The physics rolls the boats with the waves (their heel holds it): the drawing adds heave and pitch only. */
+    wavesFelt = false,
   ): void {
     for (const [id, e] of this.boats) {
       const b = curr.get(id);
@@ -177,7 +179,7 @@ export class FleetView {
       easeRide(e.ride, rideWaves(waterHeight, x, z, heading, RIDE_SCRATCH), frameDt, !e.rideStarted);
       e.rideStarted = true;
       e.root.position.set(x, e.ride.heave - (b.damage?.sinkage ?? 0), z);
-      orientBoat(e.model.group, heading, heel + e.ride.roll, e.ride.pitch - (b.damage?.trim ?? 0));
+      orientBoat(e.model.group, heading, heel + (wavesFelt ? 0 : e.ride.roll), e.ride.pitch - (b.damage?.trim ?? 0));
       e.model.setDamage(b.damage, frameDt);
       const mainAngle = lerpAngle(a.boomMain, b.boomMain, alpha);
       const jibAngle = lerpAngle(a.boomJib, b.boomJib, alpha);

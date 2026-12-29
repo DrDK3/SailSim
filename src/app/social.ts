@@ -11,7 +11,7 @@ import { earlierRulesLikeForLike, isLikeForLikeKey, loadLikeForLike, recordAttem
 import { challengePayload, challengePreview, challengeResult, challengeUrl, decodeChallenge, encodeChallenge, splitsFrom, type Challenge, type Split } from './challenge';
 import { loadName, randomName, saveName } from './safeNames';
 import { targetsStatus, trackPoses, type Medal, type TargetsStatus } from './targets';
-import { weeklyCourse, weeklyKey, weeklyLongKey, type WeeklyCourse } from './weekly';
+import { wavesFor, weeklyCourse, weeklyKey, weeklyLongKey, type WeeklyCourse } from './weekly';
 import type { AppScenario } from './controller';
 import type { Recording } from './replay';
 import type { RaceEvent } from '../sim/course/judge';
@@ -19,7 +19,7 @@ import type { FleetPose } from '../render/fleet';
 
 /** What the social features need from the controller. */
 export interface SocialHost {
-  restart(s: AppScenario): boolean;
+  restart(s: AppScenario, opts?: { waves?: boolean }): boolean;
   /** Race a ghost from a recording (src/app/controller.ts startGhost). */
   startGhost(rec: unknown): boolean;
   /** Race a ghost from poses every 0.1 s (a model-sailed target). */
@@ -114,7 +114,8 @@ export class SocialHub {
   /** Sail this week's course (alone; targets and friends are ghosts). */
   sailWeekly(): boolean {
     const w = this.weekly();
-    if (!this.host.restart(structuredClone(w.scenario))) return false;
+    // The waves are felt from the week they reach the weekly course (src/app/weekly.ts wavesFor), as its targets were sailed.
+    if (!this.host.restart(structuredClone(w.scenario), { waves: wavesFor(w.week) })) return false;
     this.host.tagRace(weeklyKey(w.week), w.scenario);
     return true;
   }
@@ -122,7 +123,7 @@ export class SocialHub {
   /** Sail this week's optional long course: an RDYC course at full length (alone; no targets). */
   sailLong(): boolean {
     const w = this.weekly();
-    if (!w.long || !this.host.restart(structuredClone(w.long.scenario))) return false;
+    if (!w.long || !this.host.restart(structuredClone(w.long.scenario), { waves: wavesFor(w.week) })) return false;
     this.host.tagRace(weeklyLongKey(w.week), w.long.scenario);
     return true;
   }

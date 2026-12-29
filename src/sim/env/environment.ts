@@ -6,6 +6,7 @@ import type { TideSource, TideState } from './tide';
 import type { WindField } from './wind';
 import type { SkySource, SkyState } from './sky';
 import { SeaStateModel, type SeaState } from './seaState';
+import { SwellExposure, WaveField, localFromSea, swellHeightAt, type SwellSettings } from './waves';
 import type { TerrainWind } from './terrainWind';
 
 /** Where the wind comes from, for labelling and provenance in the UI. */
@@ -57,6 +58,11 @@ export interface Environment {
   readonly sky?: SkySource;
   /** Waves at a point (wind sea shaped by fetch and current, src/sim/env/seaState.ts), when modelled. */
   seaState?(t: number, n: number, e: number): SeaState;
+  /**
+   * The wave field (src/sim/env/waves.ts): the one sea surface the physics feels and the renderer draws, from the sea
+   * state and the swell. Present whenever the sea state is.
+   */
+  waves?: WaveField;
 }
 
 export interface UniformConditions {
@@ -91,6 +97,8 @@ export interface ComposedOptions {
   terrain?: { bedElevation(n: number, e: number): number; inDomain(n: number, e: number): boolean };
   /** The land's effect on the wind (shelter, valley steering); none without it. */
   terrainWind?: TerrainWind;
+  /** Offshore swell (src/sim/env/waves.ts), sheltered by the land; none without it. */
+  swell?: SwellSettings;
 }
 
 /** Combine a wind field, a current model and an optional tide source into an Environment. */
@@ -113,7 +121,22 @@ export function composeEnvironment(o: ComposedOptions): Environment {
     depth: terrain && level ? (ms, n, e) => level(runTime(ms)) - terrain.bedElevation(n, e) : undefined,
     inDomain: terrain ? (n, e) => terrain.inDomain(n, e) : undefined,
   });
+  // The wave field: the run's mean wind direction at its start sets the wind sea's components; the swell's exposure
+  // comes from the land at mean water.
+  const b0 = o.wind.base.at(0, 0, 0);
+  const swell = o.swell && o.swell.hsM > 0 ? o.swell : undefined;
+  const exposure = swell
+    ? new SwellExposure(((swell.fromDeg * Math.PI) / 180) % (2 * Math.PI), {
+        isWater: terrain && level ? (n, e) => terrain.inDomain(n, e) && level(0) - terrain.bedElevation(n, e) > 0.2 : () => true,
+        inDomain: terrain ? (n, e) => terrain.inDomain(n, e) : () => false,
+      })
+    : undefined;
+  const depthNow = (t: number, n: number, e: number) => (terrain && level ? level(t) - terrain.bedElevation(n, e) : 50);
+  const waves = new WaveField(b0.fromDir + Math.PI, swell, (t, n, e) =>
+    localFromSea(sea.at(t, n, e), exposure ? swellHeightAt(swell, exposure.at(n, e), depthNow(t, n, e)) : 0),
+  );
   return {
+    waves,
     label: o.weather.label,
     windField: o.wind,
     startEpochMs: o.startEpochMs,

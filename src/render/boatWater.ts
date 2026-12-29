@@ -33,7 +33,7 @@ float bwFbm(vec2 p) {
 `;
 
 /** Uniforms the foam shares with the sea (the same objects: the wave trains move together). */
-export type SeaUniforms = Record<'uTime' | 'uComp' | 'uCurrent' | 'uField' | 'uFieldOrigin' | 'uFieldCell', THREE.IUniform>;
+export type SeaUniforms = Record<'uTime' | 'uComp' | 'uWaveOrigin' | 'uField' | 'uFieldKnot', THREE.IUniform>;
 
 const FOAM = new THREE.Color(0.92, 0.95, 0.96);
 const KELVIN = Math.tan((19.47 * Math.PI) / 180);

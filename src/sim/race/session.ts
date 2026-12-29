@@ -72,6 +72,8 @@ export interface RaceSessionOptions {
    * without one, as before (the weekly targets keep it until the change reaches them at a week's start).
    */
   aiSpinPolar?: boolean;
+  /** Every boat feels the waves (SimulationOptions.waves). */
+  waves?: boolean;
 }
 
 /** One shared lookup per table. */
@@ -164,6 +166,7 @@ export class RaceSession implements AiWorld {
         input: e.kind === 'ai' ? { autoMain: true, autoJib: true, autoCrew: true } : opts.humanInput,
         // An AI boat's helm changes every step; its race is reproduced from the seed, not an input log.
         logInputs: e.kind !== 'ai',
+        waves: opts.waves === true,
       });
       const boat = this.fleet.add({ id: e.id, name: e.name, sailNumber: e.sailNumber, colour: e.colour, kind: e.kind, sim, club: e.club });
       if (e.kind === 'ai') {

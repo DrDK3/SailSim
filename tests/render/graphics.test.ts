@@ -178,7 +178,7 @@ describe('sails set by the controls', () => {
 describe('wake', () => {
   it('spreads at the Kelvin angle (19.5° each side) behind the stern', () => {
     const u = { value: 0 };
-    const sea = { uTime: u, uComp: { value: [] }, uCurrent: { value: new THREE.Vector2() }, uField: { value: null }, uFieldOrigin: { value: new THREE.Vector2() }, uFieldCell: { value: 50 } };
+    const sea = { uTime: u, uComp: { value: [] }, uWaveOrigin: { value: new THREE.Vector2() }, uField: { value: null }, uFieldKnot: { value: new THREE.Vector2() } };
     const wake = new WakeTrail(sea);
     const boat = new THREE.Object3D();
     // Sailing north (towards -z) at 2.5 m/s for 10 s.

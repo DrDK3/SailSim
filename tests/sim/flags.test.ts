@@ -25,10 +25,12 @@ beforeEach(() => {
 });
 
 describe('the switches and their defaults', () => {
-  it('six switches; defaults: spinnaker, river, Learn map, race retry on; plain words on at Learn; mark-room penalties off', () => {
+  it('seven switches; defaults: spinnaker, river, Learn map, race retry, waves on; plain words on at Learn; mark-room penalties off', () => {
     // raceRetry: the design handover's prototype (23 Nov 2026, item 10), on by default so it can be compared off.
-    expect(FLAG_ORDER).toEqual(['spinnaker', 'riverHotSwap', 'plainLanguage', 'learnMap', 'markRoomPenalties', 'raceRetry']);
+    // waves: the boats feel the waves (29 Dec 2026), on; off sails a flat sea as before.
+    expect(FLAG_ORDER).toEqual(['spinnaker', 'riverHotSwap', 'plainLanguage', 'learnMap', 'markRoomPenalties', 'raceRetry', 'waves']);
     expect(featureOn('raceRetry')).toBe(true);
+    expect(featureOn('waves')).toBe(true);
     expect(featureOn('spinnaker')).toBe(true);
     expect(featureOn('riverHotSwap')).toBe(true);
     expect(featureOn('learnMap')).toBe(true);

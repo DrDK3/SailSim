@@ -11,6 +11,7 @@ import {
   derivatives,
   newForceBreakdown,
   heelEquilibrium,
+  rightingArm,
   sailTarget,
   sheetLimit,
   stepBoom,
@@ -29,6 +30,7 @@ import { damageReport, startPlugging, stepFlooding, type DamageReport } from './
 import type { ContactPointState, GroundContext } from './boat/contact';
 import type { Seabed } from './geo/dart';
 import type { Environment, EnvironmentInfo } from './env/environment';
+import { newPreparedWaves, prepareWaves, samplePrepared, N_WAVES, type WaveSample } from './env/waves';
 
 /** Water level used with a seabed when the environment has no tide (m ODN): about mean sea level (E). */
 export const DEFAULT_WATER_LEVEL_ODN = 0.1;
@@ -172,6 +174,13 @@ export interface SimulationOptions {
    * reproduced from its seed).
    */
   logInputs?: boolean;
+  /**
+   * The boat feels the waves (src/sim/env/waves.ts; owner, 29 Dec 2026): their orbital motion carries her, her own
+   * motion through it pushes her down the wave faces (surfing when she keeps pace with them), the slope under her rolls
+   * her, and a head sea costs her speed. Off (the default here) she sails as on a flat sea, as every run recorded
+   * before; races and free sailing turn it on, and a recording carries the setting it was sailed with.
+   */
+  waves?: boolean;
 }
 
 /** A boom fetching up hard against the sheet or shrouds (e.g. a crash gybe). */
@@ -270,6 +279,9 @@ export interface BoatSnapshot {
   contactPoints: ContactPointState[];
 }
 
+/** Steps between refreshes of the wave amplitudes at the boat (0.1 s; they vary over tens of metres). */
+const WAVE_REFRESH_STEPS = 10;
+
 export class Simulation {
   readonly params: BoatParams;
   env: Environment;
@@ -282,6 +294,14 @@ export class Simulation {
   readonly inputLog: InputLogEntry[] = [];
   controller?: (sim: Simulation) => Partial<ControlInput> | void;
   readonly lockHeading: boolean;
+  /** Whether the boat feels the waves (SimulationOptions.waves), and the wave amplitudes at her (refreshed every WAVE_REFRESH_STEPS). */
+  readonly wavesOn: boolean;
+  private waveAmp?: Float64Array;
+  private waveAmpStep = -1;
+  /** The amplitudes through the hull's filter at her heading, made ready at each step's start for its four stages. */
+  private readonly wavePrep = newPreparedWaves();
+  private wavePrepStep = -1;
+  private readonly waveSample: WaveSample = { eta: 0, slopeN: 0, slopeE: 0, velN: 0, velE: 0, convN: 0, convE: 0 };
   readonly testThrust: number;
   private mainLimit = 0;
   private jibLimit = 0;
@@ -330,6 +350,7 @@ export class Simulation {
     this.fluids = { rhoAir: opts.fluids?.rhoAir ?? RHO_AIR, rhoWater: opts.fluids?.rhoWater ?? RHO_WATER };
     this.controller = opts.controller;
     this.lockHeading = opts.lockHeading ?? false;
+    this.wavesOn = !!opts.waves && !!opts.env.waves;
     this.testThrust = opts.testThrust ?? 0;
     this.ownsEnvironment = opts.ownsEnvironment ?? true;
     this.seabed = opts.seabed;
@@ -723,9 +744,18 @@ export class Simulation {
   }
 
   /** Derivative of the rigid state at (s, t) with the actuators held, written into `out`. */
-  private deriv(s: RigidState, t: number, wind: NE, cur: NE, out: RigidState): RigidState {
+  private deriv(s: RigidState, t: number, wind: NE, curIn: NE, out: RigidState): RigidState {
     const p = this.forceParams;
+    // The waves (when felt): their orbital motion joins the stream, so the hull's forces are relative to the moving
+    // water; her motion through the orbits, the slope's roll and a head sea's added resistance are added below.
+    const wv = this.wavesOn ? this.waveKinematics(s, t, curIn) : undefined;
+    const cur = wv ? this.curScratch : curIn;
+    if (wv) {
+      this.curScratch.n = curIn.n + wv.velN;
+      this.curScratch.e = curIn.e + wv.velE;
+    }
     const f = computeForces(p, s, this.act, wind, cur, this.fluids, this.groundAt(t), this.work.forces);
+    if (wv) this.addWaveForces(p, s, wv, f);
     if (this.testThrust !== 0) f.total.x += this.testThrust;
     const ext = this.external;
     if (ext) {
@@ -743,6 +773,91 @@ export class Simulation {
     }
     return d;
   }
+
+  /**
+   * The waves at the hull at (s, t): the field averaged over her waterline length and beam (shorter waves lift and push
+   * her less), its orbital velocity at half her draft, and (V·∇)u along her motion over the ground. The amplitudes
+   * come from the sea state and swell where she is, refreshed every WAVE_REFRESH_STEPS steps (they change over tens of
+   * metres), so the cost is a sum over the components per stage.
+   */
+  private waveKinematics(s: RigidState, t: number, cur: NE): WaveSample {
+    const field = this.env.waves!;
+    const p = this.forceParams;
+    const block = Math.floor(this.step / WAVE_REFRESH_STEPS);
+    if (!this.waveAmp || block !== this.waveAmpStep) {
+      this.waveAmp = field.amplitudesAt(this.time, this.state.n, this.state.e, this.waveAmp ?? new Float64Array(N_WAVES));
+      this.waveAmpStep = block;
+      this.wavePrepStep = -1;
+    }
+    if (this.wavePrepStep !== this.step) {
+      prepareWaves(field.components, this.waveAmp, { psi: this.state.psi, length: p.lwl, beam: p.beam, draft: p.draft }, this.wavePrep);
+      this.waveResistance = this.addedResistance(p, this.state.psi);
+      this.wavePrepStep = this.step;
+    }
+    const c = Math.cos(s.psi);
+    const sn = Math.sin(s.psi);
+    this.groundScratch.n = s.u * c - s.v * sn + cur.n;
+    this.groundScratch.e = s.u * sn + s.v * c + cur.e;
+    return samplePrepared(field.components, this.wavePrep, t, s.n, s.e, this.waveSample, this.groundScratch);
+  }
+
+  /**
+   * The waves' forces beyond the moving water (boat axes): −m (V·∇)u from her motion through the orbits (zero at rest,
+   * the push down the face at the waves' speed: surfing); the roll of the slope under her (the hull rights itself to the
+   * surface, not the horizon: −W·GM·slope across); and a head sea's added resistance, ½ ρ g ζ² B²/L at the sea's
+   * height (ζ = Hs/2), most head on and none from astern, from waves near her own length (E: a simplified
+   * Gerritsma–Beukelman form, for a sailor to review). Heave and pitch are not in the physics; the drawing takes them from the same field.
+   */
+  private addWaveForces(p: BoatParams, s: RigidState, w: WaveSample, f: ForceBreakdown): void {
+    const c = Math.cos(s.psi);
+    const sn = Math.sin(s.psi);
+    const water = this.act.water;
+    const m = p.mass + water;
+    // North/east into boat axes (x forward, y to starboard).
+    f.total.x -= m * (w.convN * c + w.convE * sn);
+    f.total.y -= m * (-w.convN * sn + w.convE * c);
+    const slopeY = -w.slopeN * sn + w.slopeE * c;
+    f.roll.total -= (p.weight + water * G) * this.gm() * slopeY;
+    // Added resistance in a head sea (worked out with the step's wave preparation: addedResistance).
+    if (s.u > 0.05) f.total.x -= this.waveResistance * Math.min(1, s.u / 1.5);
+  }
+
+  /**
+   * A head sea's added resistance at full effect (N), from the sea's height at her (the amplitudes' variance) and
+   * where it comes from relative to her heading psi.
+   */
+  private addedResistance(p: BoatParams, psi: number): number {
+    const amp = this.waveAmp!;
+    const comps = this.env.waves!.components;
+    const c = Math.cos(psi);
+    const sn = Math.sin(psi);
+    let m0 = 0;
+    let head = 0;
+    for (let i = 0; i < comps.length; i++) {
+      const a2 = amp[i]! * amp[i]! * 0.5;
+      if (a2 < 1e-8) continue;
+      m0 += a2;
+      // Head on when the component travels against her heading (cos < 0); and only waves near her own length cost
+      // her speed: a long swell lifts her bodily, short ripples barely touch her (the response peaks at about 1.2
+      // waterline lengths, E).
+      const along = comps[i]!.dn * c + comps[i]!.de * sn;
+      const r = Math.log(comps[i]!.wavelength / (1.2 * p.lwl));
+      head += a2 * Math.max(0, -along) * Math.max(0, -along) * Math.exp(-(r * r) / (2 * 0.6 * 0.6));
+    }
+    if (m0 <= 1e-6) return 0;
+    const zeta = 2 * Math.sqrt(m0); // Hs/2
+    return 0.5 * this.fluids.rhoWater * G * zeta * zeta * ((p.beam * p.beam) / p.lwl) * (head / m0);
+  }
+  private waveResistance = 0;
+
+  /** Metacentric height (m): the righting arm's slope at upright. */
+  private gm(): number {
+    if (this.gmCache === undefined) this.gmCache = rightingArm(this.forceParams, 0.01) / 0.01;
+    return this.gmCache;
+  }
+  private gmCache?: number;
+  private readonly groundScratch = { n: 0, e: 0 };
+  private readonly curScratch = { n: 0, e: 0 };
 
   /** RK4 stage state s0 + h·k (one reused record, consumed by the next derivative before it is overwritten). */
   private stage(s0: RigidState, k: RigidState, h: number): RigidState {

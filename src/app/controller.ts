@@ -423,6 +423,9 @@ const BUNDLED_REPLAYS: LiveIndexEntry[] = [
  * runs are reproducible from the input log. Publishes a UI snapshot ~10 times a second and records
  * telemetry for the validation dashboard at 10 Hz.
  */
+/** The first day whose challenge is sailed with the boats feeling the waves (src/sim/env/waves.ts; owner, 29 Dec 2026). */
+export const CHALLENGE_WAVES_FROM = '2026-12-30';
+
 export class SimController {
   sim!: Simulation;
   built!: BuiltConditions;
@@ -501,6 +504,9 @@ export class SimController {
   private runMarkRoomPenalties = false;
   /** Whether this run's AI fleet steers by its spinnaker table downwind (§2.3; false only for an older replay). */
   private runAiSpinPolar = true;
+  /** Whether this run's boats feel the waves (recorded with it), and whether a run has set it yet. */
+  private runWaves = false;
+  private runWavesSet = false;
   private checkpoints: [number, string][] = [];
   /** Replay in progress: the recording, its decoded inputs and how far it has been checked. */
   private replay?: { rec: Recording; inputs: InputLogEntry[]; next: number; matched: number; total: number; verifiedTo: number; divergedAt?: number; ended: boolean; notes: string[] };
@@ -605,7 +611,7 @@ export class SimController {
    * Start (or restart) a run. `initialInput` overrides the input the user's boat is built with (a replay
    * passes the recorded one; by default the previous run's input carries over with the helm centred).
    */
-  restart(scenario: AppScenario = this.scenario, opts: { initialInput?: ControlInput | null; keepReplay?: boolean; openWater?: boolean; markRoomPenalties?: boolean; aiSpinPolar?: boolean } = {}): boolean {
+  restart(scenario: AppScenario = this.scenario, opts: { initialInput?: ControlInput | null; keepReplay?: boolean; openWater?: boolean; markRoomPenalties?: boolean; aiSpinPolar?: boolean; waves?: boolean } = {}): boolean {
     // The exercise's own scenario, restarted from outside the exercise while an attempt (or the warm-up) runs: the
     // attempt starts again through the exercise, so its measurements start again with the boat. In a review or the
     // result the exercise is not measuring, so the boat simply restarts.
@@ -635,6 +641,10 @@ export class SimController {
     const runMarkRoomPenalties = opts.markRoomPenalties ?? featureOn('markRoomPenalties');
     // The AI fleet steers by its spinnaker table downwind (§2.3), unless a replay recorded before that says otherwise.
     const runAiSpinPolar = opts.aiSpinPolar ?? true;
+    // The boats feel the waves (src/sim/env/waves.ts) unless the switch is off. A replay sails as it was recorded;
+    // restarting the same run (Reset) keeps its setting; lessons and exercises ask for flat water (their thresholds were
+    // set on it, and teaching conditions stay repeatable).
+    const runWaves = opts.waves ?? (this.runWavesSet && scenario === this.scenario ? this.runWaves : featureOn('waves'));
     const prevInput = this.sim?.input;
     const startInput: ControlInput | undefined =
       opts.initialInput !== undefined ? (opts.initialInput ?? undefined) : prevInput ? carriedInput(prevInput) : undefined;
@@ -667,6 +677,7 @@ export class SimController {
           spinnaker: spinAboard,
           markRoomPenalties: runMarkRoomPenalties,
           aiSpinPolar: runAiSpinPolar,
+          waves: runWaves,
           human: {
             controller: () => this.sampleInputs(),
             input: startInput,
@@ -696,6 +707,7 @@ export class SimController {
         initial: { n: loc.n, e: loc.e, headingDeg: scenario.startHeadingDeg, speedKn: scenario.startSpeedKn },
         input: startInput,
         controller: () => this.sampleInputs(),
+        waves: runWaves,
       });
       this.soloFleet = this.soloFleetFor(sim, built, traffic, runData);
     }
@@ -709,6 +721,8 @@ export class SimController {
     this.race = race;
     this.runMarkRoomPenalties = runMarkRoomPenalties;
     this.runAiSpinPolar = runAiSpinPolar;
+    this.runWaves = runWaves;
+    this.runWavesSet = true;
     this.sim = sim;
     this.coach = race ? this.makeCoach(race, built, scenario) : undefined;
     this.debrief = undefined;
@@ -929,7 +943,10 @@ export class SimController {
     const live = this.weatherSources.find((w) => w.kind === 'live');
     const liveTide = this.tideSources.find((t) => t.kind === 'live');
     const q = quickRaceScenario(o, this.scenario, live, liveTide);
-    if (!this.restart(q.scenario)) return undefined;
+    // Today's challenge is sailed with the waves felt only from the first day after they arrived, so no day's challenge
+    // changes how it is sailed part-way through (CHALLENGE_WAVES_FROM).
+    const waves = o.challenge ? o.challenge.slice(10, 20) >= CHALLENGE_WAVES_FROM && featureOn('waves') : undefined;
+    if (!this.restart(q.scenario, waves === undefined ? {} : { waves })) return undefined;
     // Today's challenge keeps its best apart (it stays the challenge through a Reset of the same race).
     this.raceTag = o.challenge ? { key: o.challenge, scenario: JSON.stringify(q.scenario) } : undefined;
     if (this.paused) this.togglePause();
@@ -1081,7 +1098,7 @@ export class SimController {
   raceAgain(): boolean {
     if (!this.race || this.raceAtStake() || this.replay) return false;
     this.showResults = false;
-    const ok = this.restart(this.scenario, { markRoomPenalties: this.runMarkRoomPenalties, aiSpinPolar: this.runAiSpinPolar });
+    const ok = this.restart(this.scenario, { markRoomPenalties: this.runMarkRoomPenalties, aiSpinPolar: this.runAiSpinPolar, waves: this.runWaves });
     if (ok) this.resume();
     return ok;
   }
@@ -1136,7 +1153,7 @@ export class SimController {
       fleet: r.session.fleet.boats.length,
       boat: isSquibType(this.scenario?.boat) ? this.scenario!.boat! : DEFAULT_SQUIB_TYPE,
       spinnaker: this.scenario?.spinnaker === true,
-      rules: `${RULESET}${this.runMarkRoomPenalties ? '+rule18' : ''}`,
+      rules: `${RULESET}${this.runMarkRoomPenalties ? '+rule18' : ''}${this.runWaves ? '+waves' : ''}`,
       assistance: this.social.ui().assist.independent ? 'independent' : 'assisted',
     };
   }
@@ -1179,7 +1196,7 @@ export class SimController {
     const lesson = id ? lessonById(id) : nextLessonFor(this.lessonProgress);
     this.endExercise(false);
     this.endLesson();
-    if (!this.restart(structuredClone(lesson.scenario), { initialInput: lesson.input })) return;
+    if (!this.restart(structuredClone(lesson.scenario), { initialInput: lesson.input, waves: false })) return;
     this.lesson = lesson;
     this.tutorial = new Tutorial(lesson.steps);
     const s = this.sim.state;
@@ -1222,7 +1239,7 @@ export class SimController {
     x.overlay = start.overlay;
     this.exerciseRestarting = true;
     try {
-      if (!this.restart(scenario, { initialInput: x.spec.input(start) })) return;
+      if (!this.restart(scenario, { initialInput: x.spec.input(start), waves: false })) return;
     } finally {
       this.exerciseRestarting = false;
     }
@@ -1647,6 +1664,8 @@ export class SimController {
       ...(this.race && this.runMarkRoomPenalties ? { markRoomPenalties: true } : {}),
       // A race with spinnakers whose AI steered by its spinnaker table says so; absent: the table without one (§2.3).
       ...(this.race && this.runAiSpinPolar && this.race.session.fleet.boats.some((b) => b.kind === 'ai' && !!b.sim.params.spin) ? { aiSpinPolar: true } : {}),
+      // A run in which the boats felt the waves says so; absent: a flat sea (every run recorded before 29 Dec 2026).
+      ...(this.runWaves ? { waves: true } : {}),
       ...(compact ? { inputsQ: compact } : { inputs }),
       checkpoints,
       endStep: this.sim.step,
@@ -1668,7 +1687,7 @@ export class SimController {
     if (rec.dart !== dartNow) notes.push(`Recorded ${rec.dart === 'loaded' ? 'with' : 'without'} the River Dart data, played ${dartNow === 'loaded' ? 'with' : 'without'} it: it will not match.`);
     if (rec.build !== BUILD_ID) notes.push(`Recorded with build ${rec.build}; this is ${BUILD_ID}. A different build may not reproduce it exactly.`);
     if (rec.dartFromStep !== undefined && dartNow === 'loaded') notes.push(`The River Dart joined this run ${Math.round(rec.dartFromStep / 100)} s in; it joins the replay there too.`);
-    if (!this.restart(rec.scenario, { initialInput: rec.initialInput, keepReplay: true, openWater: rec.dartFromStep !== undefined, markRoomPenalties: rec.markRoomPenalties === true, aiSpinPolar: rec.aiSpinPolar === true })) return false;
+    if (!this.restart(rec.scenario, { initialInput: rec.initialInput, keepReplay: true, openWater: rec.dartFromStep !== undefined, markRoomPenalties: rec.markRoomPenalties === true, aiSpinPolar: rec.aiSpinPolar === true, waves: rec.waves === true })) return false;
     this.replay = { rec, inputs: recordingLog(rec), next: 0, matched: 0, total: rec.checkpoints.length, verifiedTo: 0, ended: false, notes };
     this.held.clear();
     this.taps.clear();
@@ -1854,7 +1873,7 @@ export class SimController {
 
   /** Social goals (src/app/social.ts): the weekly course, targets, challenges, the assist record. */
   readonly social: SocialHub = new SocialHub({
-    restart: (s) => this.restart(s),
+    restart: (s, o) => this.restart(s, o ?? {}),
     startGhost: (rec) => this.startGhost(rec),
     startPoseGhost: (t, s, p) => this.startPoseGhost(t, s, p),
     saveRecording: (t) => this.saveRecording(t),
@@ -2413,7 +2432,7 @@ export class SimController {
       // Flags and vanes read the true wind where each one is (read only; src/render/flagMotion.ts).
       windAt: (n, e) => sim.env.wind(sim.time, n, e),
       windAgainstTide: info?.windAgainstTide ?? false,
-      sea: sim.env.seaState ? (n, e) => sim.env.seaState!(sim.time, n, e) : undefined,
+      waves: { field: sim.env.waves, felt: sim.wavesOn },
       dart: this.dartScene
         ? {
             waterLevel: sim.waterLevel(),

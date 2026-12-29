@@ -63,6 +63,11 @@ export interface RaceSetup {
    * targets, until the week the change reaches them). Absent: true.
    */
   aiSpinPolar?: boolean;
+  /**
+   * Every boat feels the waves (src/sim/env/waves.ts; owner, 29 Dec 2026). Absent or false: a flat sea, as every race
+   * recorded before.
+   */
+  waves?: boolean;
   /** The user's boat (omit for an AI-only race). */
   human?: {
     name?: string;
@@ -270,6 +275,7 @@ export function createRace(s: RaceSetup): CreatedRace {
     seed: s.seed,
     markRoomPenalties: s.markRoomPenalties,
     aiSpinPolar: s.aiSpinPolar,
+    waves: s.waves,
   });
   return { session, warnings: v.issues.filter((i) => i.severity === 'warning'), course };
 }

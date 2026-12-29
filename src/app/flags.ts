@@ -5,7 +5,7 @@ import type { InterfaceLevel } from './level';
  * kept in this browser. With a switch off, the simulator behaves as `main` did before the package that added the
  * feature. Storage can be unavailable (a private window): then every switch has its default.
  */
-export type FeatureFlag = 'spinnaker' | 'riverHotSwap' | 'plainLanguage' | 'learnMap' | 'markRoomPenalties' | 'raceRetry';
+export type FeatureFlag = 'spinnaker' | 'riverHotSwap' | 'plainLanguage' | 'learnMap' | 'markRoomPenalties' | 'raceRetry' | 'waves';
 
 export interface FlagSpec {
   label: string;
@@ -41,6 +41,11 @@ export const FEATURE_FLAGS: Record<FeatureFlag, FlagSpec> = {
     off: 'Rule 18 is advisory: the judge notes who should have given mark-room but rules and penalises as before package F. On: the boat owing mark-room takes the penalty. Off until the club has reviewed the rule.',
     defaultOn: false,
   },
+  waves: {
+    label: 'The boats feel the waves',
+    off: 'Every boat sails as on a flat sea, as before 29 Dec 2026 (the waves are still drawn, and the boats still ride them in the picture).',
+    defaultOn: true,
+  },
   raceRetry: {
     label: 'After a race: one observation and Race it again (prototype)',
     off: 'The results show the table, the story and the buttons only, as before the design handover of 23 Nov 2026.',
@@ -48,7 +53,7 @@ export const FEATURE_FLAGS: Record<FeatureFlag, FlagSpec> = {
   },
 };
 
-export const FLAG_ORDER: FeatureFlag[] = ['spinnaker', 'riverHotSwap', 'plainLanguage', 'learnMap', 'markRoomPenalties', 'raceRetry'];
+export const FLAG_ORDER: FeatureFlag[] = ['spinnaker', 'riverHotSwap', 'plainLanguage', 'learnMap', 'markRoomPenalties', 'raceRetry', 'waves'];
 
 const KEY = (f: FeatureFlag) => `squib.flag.${f}`;
 

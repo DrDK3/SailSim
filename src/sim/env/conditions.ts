@@ -8,6 +8,15 @@ import { gustsFromSnapshot, metOfficeBase, metOfficeInfo, parseMetOfficeSnapshot
 import { modelSky, presetSky, SKY_PRESETS, type SkyPreset, type SkySource } from './sky';
 import { TerrainWind } from './terrainWind';
 import { DepthWeight, STREAM_ANOMALIES } from './streamAnomalies';
+import type { SwellSettings } from './waves';
+
+/**
+ * The swell when a scenario names none (E, for a sailor to review): a moderate swell from the south-south-east, the
+ * open quarter of Start Bay (Start Point shelters it from the Atlantic's prevailing south-westerly swell, which reaches
+ * the bay only refracted and much reduced), 0.5 m at 8 s. No live swell source yet: the Met Office open data the live
+ * weather comes from holds no wave model.
+ */
+export const DEFAULT_SWELL: SwellSettings = { hsM: 0.5, periodS: 8, fromDeg: 160 };
 
 /**
  * A complete, serialisable description of the conditions for a run. Scenario files, the app's scenario
@@ -43,6 +52,11 @@ export interface ConditionsSettings {
    * On unless false; it needs the River Dart data.
    */
   landEffects?: boolean;
+  /**
+   * Offshore swell (src/sim/env/waves.ts): its height, period and direction outside Start Bay; the land shelters it
+   * (the harbour and the river see almost none). Absent: DEFAULT_SWELL; height 0: none.
+   */
+  swell?: SwellSettings;
 }
 
 export const DEFAULT_CONDITIONS: ConditionsSettings = {
@@ -149,6 +163,6 @@ export function buildConditions(c: ConditionsSettings, geo?: ConditionsGeo, reus
     ? new TerrainWind({ bedElevation: geo.bedElevation.bind(geo), domain: geo.domain, axis: (n, e) => geo.streamPattern(n, e).tidal })
     : undefined;
   if (terrainWind) weather.notes = [...weather.notes, 'Shaped by the land: shelter in the lee of the hills and the valley turning the wind along the river (estimated, docs/PHYSICS.md).'];
-  const env = composeEnvironment({ wind, weather, current, tide, startEpochMs, datum, sky, terrain, terrainWind });
+  const env = composeEnvironment({ wind, weather, current, tide, startEpochMs, datum, sky, terrain, terrainWind, swell: c.swell ?? DEFAULT_SWELL });
   return { env, wind, weather, tide, current, gusts, sky };
 }

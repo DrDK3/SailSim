@@ -1,0 +1,105 @@
+{
+ "quality": "low",
+ "W": 1280,
+ "H": 720,
+ "gfx": null,
+ "gpu": false,
+ "results": [
+  {
+   "name": "chase-river",
+   "texMB": 39.4,
+   "submitMs": 10.6,
+   "totalMs": 796.1,
+   "calls": 370,
+   "triangles": 2649319,
+   "geometries": 337,
+   "textures": 28,
+   "programs": 58,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "helm-river",
+   "texMB": 39.4,
+   "submitMs": 9.1,
+   "totalMs": 734.6,
+   "calls": 407,
+   "triangles": 2898434,
+   "geometries": 361,
+   "textures": 28,
+   "programs": 58,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "sail-close",
+   "texMB": 39.4,
+   "submitMs": 11.7,
+   "totalMs": 806.2,
+   "calls": 692,
+   "triangles": 3227805,
+   "geometries": 750,
+   "textures": 42,
+   "programs": 61,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "wake-stern",
+   "texMB": 39.4,
+   "submitMs": 10.9,
+   "totalMs": 481.1,
+   "calls": 132,
+   "triangles": 957724,
+   "geometries": 751,
+   "textures": 42,
+   "programs": 61,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "chase-sea",
+   "texMB": 39.4,
+   "submitMs": 7.2,
+   "totalMs": 428.2,
+   "calls": 131,
+   "triangles": 958684,
+   "geometries": 751,
+   "textures": 42,
+   "programs": 61,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "golden-river",
+   "texMB": 31.6,
+   "submitMs": 10.7,
+   "totalMs": 777.4,
+   "calls": 356,
+   "triangles": 2533380,
+   "geometries": 798,
+   "textures": 43,
+   "programs": 61,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "backlit-sails",
+   "texMB": 39.3,
+   "submitMs": 10.8,
+   "totalMs": 839.6,
+   "calls": 399,
+   "triangles": 2791958,
+   "geometries": 930,
+   "textures": 47,
+   "programs": 62,
+   "pixelRatio": 0.75
+  },
+  {
+   "name": "drone-harbour",
+   "texMB": 39.4,
+   "submitMs": 11.3,
+   "totalMs": 783.7,
+   "calls": 414,
+   "triangles": 2907974,
+   "geometries": 930,
+   "textures": 48,
+   "programs": 62,
+   "pixelRatio": 0.75
+  }
+ ]
+}

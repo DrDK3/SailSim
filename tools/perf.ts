@@ -14,6 +14,9 @@ import { createRace, practiceLineLength } from '../src/sim/race/setup';
 
 const boats = Number(process.argv[2] ?? 21);
 const seconds = Number(process.argv[3] ?? 60);
+/** WAVES=0: the boats sail as on a flat sea (as before 29 Dec 2026); otherwise they feel the waves, as races do. */
+const waves = process.env.WAVES !== '0';
+console.log(`waves ${waves ? 'felt' : 'off'}`);
 const geoDir = new URL('../public/geo/', import.meta.url);
 const geo = loadDartGeoNode(geoDir);
 const features = JSON.parse(readFileSync(new URL('features.json', geoDir), 'utf8'));
@@ -56,6 +59,7 @@ function measure(label: string, stepOnce: () => void, frames: number, warm = 60)
       input: { autoMain: true, autoJib: true },
       controller: (s) => ({ helm: autopilotHelm(s, { mode: 'twa', target: twa * DEG }) }),
       logInputs: false, // as for AI boats: the helm changes every step
+      waves,
     });
   });
   measure(`${boats} boats, physics only (River Dart, grounding, channel stream, shifty gusts), ${seconds} s`, () => {
@@ -70,7 +74,7 @@ function measure(label: string, stepOnce: () => void, frames: number, warm = 60)
   let helmT = 0;
   const { session } = createRace({
     conditions: { startTime: '2026-07-15T13:00:00Z', weather: { source: 'manual', twsKn: 12, twdDeg: twd }, gusts: { preset: 'shifty', seed: 5 }, current: { mode: 'none' } },
-    geo, features, course, aiCount: boats - 1, level: 'good', seed: 5,
+    geo, features, course, aiCount: boats - 1, level: 'good', seed: 5, waves,
     human: { controller: (s) => ({ helm: Math.sin((helmT = s.time) / 7) * 0.3, autoMain: true, autoJib: true }) },
     committee: { startAt: 60, sequence: 'one-minute' },
   });
@@ -86,7 +90,7 @@ function measure(label: string, stepOnce: () => void, frames: number, warm = 60)
   const course = practiceCourse({ kind: 'windward-leeward', centre: { n: -3500, e: 1200 }, windFromDeg: twd, startLineM: practiceLineLength(boats) });
   const { session } = createRace({
     conditions: { startTime: '2026-07-15T13:00:00Z', weather: { source: 'manual', twsKn: 12, twdDeg: twd }, gusts: { preset: 'shifty', seed: 5 }, current: { mode: 'none' } },
-    geo, features, course, aiCount: boats - 1, level: 'good', seed: 5, spinnaker: true,
+    geo, features, course, aiCount: boats - 1, level: 'good', seed: 5, spinnaker: true, waves,
     human: { controller: (s) => ({ helm: Math.sin(s.time / 7) * 0.3, autoMain: true, autoJib: true }) },
     committee: { startAt: 60, sequence: 'one-minute' },
   });

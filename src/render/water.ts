@@ -1,25 +1,29 @@
 import * as THREE from 'three';
 import { WATER_MASK_ORDER } from './squibModel';
+import { KNOT_HS, KNOT_M, KNOT_PEAK_L, KNOT_SLOTS, KNOT_STEEPNESS, KNOT_WHITECAPS, N_WAVES, WaveField, type LocalWaves } from '../sim/env/waves';
 
 /**
- * The sea surface, driven by the modelled sea state (src/sim/env/seaState.ts): significant height, peak
- * wavelength, whitecap cover and steepness are sampled on a 32 × 32 field (50 m cells) round the camera and
- * read by the shaders, so the waves change from place to place - short, steep and breaking where the stream
- * runs against them (wind over tide), small in a lee. Eight Gerstner wave trains span 0.45 … 1.7 times the
- * reference wavelength; each place weights them by how near they are to its own peak wavelength (a
- * log-normal spectrum) and scales them to its own height, which shifts the energy to shorter waves without
- * the phase breaks a stretched wave would show. Normals are evaluated per pixel; foam forms where crests are
- * compressed, in proportion to the whitecap cover. Visual only: the physics reads the sea state itself.
+ * The sea surface: the wave field the boats sail on (src/sim/env/waves.ts, since 29 Dec 2026). Its 27 components (24
+ * wind-sea bands from 0.5 to 90 m and three swell components) have fixed directions, wavelengths and phases for the
+ * run; their amplitudes are worked out at knots 40 m apart (the sea-state model's grid) from the wind sea's significant
+ * height and peak wavelength there and the swell that reaches it past the land, and are held for a 48 × 48 window of
+ * knots round the camera in a texture, which the GPU interpolates as the physics does. So the waves change from place to
+ * place - short, steep and breaking where the stream runs against them (wind over tide), small in a lee, long swell in
+ * Start Bay that dies away inside the harbour - and the waves drawn are the ones the boats feel. The vertices take the
+ * Gerstner (trochoidal) displacement, its horizontal part limited so the crests sharpen but never fold; normals are
+ * evaluated per pixel; foam forms where crests are compressed, in proportion to the whitecap cover.
  */
-const N_COMP = 8;
-const FIELD_N = 32;
-const FIELD_CELL = 50;
+const N_COMP = N_WAVES;
+/** The knot window round the camera (knots a side) and the texture's tiles (four slots of each knot's record per tile). */
+const KN = 48;
+const TILES = KNOT_SLOTS / 4;
+/**
+ * The crests' horizontal displacement as a share of the waves' height (1: the trochoid of first-order Lagrangian theory;
+ * more, sharper crests). Also limited so the surface never folds over: the Jacobian stays above 1 − crestQ.
+ */
+const CHOP = 1.2;
 /** How far onto the bank (m, beyond the tidal water outline) the water may be drawn: high water springs, E. */
 export const MASK_MARGIN_M = 24;
-const FACTORS = [0.45, 0.58, 0.72, 0.86, 1.0, 1.17, 1.38, 1.7];
-/** Directions of the trains about the mean (rad): a wide spread keeps the crests short, as a wind sea's are. */
-const SPREAD = [-0.85, 0.5, -0.3, 0.12, -0.06, 0.35, -0.6, 0.8];
-const SPECTRUM_WIDTH = 0.32;
 /** The bed texture's range (m ODN): deeper reads as deep, higher as dry land. */
 const BED_MIN = -12;
 const BED_MAX = 12;
@@ -29,43 +33,50 @@ const N_RIP = 13;
 export const LOW_RIPPLES = [0, 2, 4, 6, 8, 10, 12];
 const G = 9.81;
 
-/** The sea's wave trains and sea-state field (GLSL), shared with everything that lies on the surface (foam). */
+/**
+ * The sea's wave components and their amplitudes at each place (GLSL), shared with everything that lies on the surface
+ * (wake, foam). uComp[i] = (dirX, dirZ, k, the phase at uWaveOrigin now): the CPU works the phase out in double
+ * precision each frame (Water.setWaveTime), so long runs and far places keep their accuracy in single-precision GPUs.
+ */
 export const SEA_COMMON = /* glsl */ `
 uniform float uTime;
-uniform vec4 uComp[${N_COMP}];   // (dirX, dirZ, wavelength, phase seed)
-uniform vec2 uCurrent;           // stream (Three.js xz, m/s): advects the waves
-uniform sampler2D uField;        // (Hs, peak wavelength, whitecaps, steepness)
-uniform vec2 uFieldOrigin;       // xz of texel (0, 0)'s centre
-uniform float uFieldCell;
-const float FIELD_N = ${FIELD_N}.0;
+uniform vec4 uComp[${N_COMP}];
+uniform vec2 uWaveOrigin;        // xz the phases are referred to
+uniform sampler2D uField;        // the knots' records: ${TILES} tiles of ${KN} × ${KN} texels, four slots each
+uniform vec2 uFieldKnot;         // the window's first knot (east, north index)
+const float KN = ${KN}.0;
+const float TILES = ${TILES}.0;
+const float KNOT_M = ${KNOT_M.toFixed(1)};
 
-vec4 seaField(vec2 xz) {
-  vec2 uv = (xz - uFieldOrigin) / (uFieldCell * FIELD_N) + 0.5 / FIELD_N;
-  return texture2D(uField, uv);
-}
+// Where a point falls among the window's knots (texel units, clamped inside a tile so filtering never mixes tiles).
+vec2 knotPx(vec2 xz) { return clamp(vec2(xz.x, -xz.y) / KNOT_M - uFieldKnot, 0.5, KN - 0.5); }
+vec4 knotTile(vec2 px, float tile) { return texture2D(uField, vec2((tile * KN + px.x) / (TILES * KN), px.y / KN)); }
 
-// Amplitude of each component here: log-normal weights about the local peak, scaled to the local Hs.
-void amplitudes(vec4 f, out float amp[${N_COMP}]) {
-  float lp = max(f.g, 0.3);
-  float wsum = 0.0;
-  float w[${N_COMP}];
-  for (int i = 0; i < ${N_COMP}; i++) {
-    float r = log(uComp[i].z / lp);
-    w[i] = exp(-r * r / (2.0 * ${SPECTRUM_WIDTH} * ${SPECTRUM_WIDTH}));
-    wsum += w[i];
+// (total Hs, wind sea's peak wavelength, whitecaps, steepness): the last tile.
+vec4 seaField(vec2 xz) { return knotTile(knotPx(xz), ${(KNOT_HS / 4).toFixed(1)}); }
+
+void amplitudes(vec2 xz, out float amp[${N_COMP}]) {
+  vec2 px = knotPx(xz);
+  for (int t = 0; t < ${Math.ceil(N_COMP / 4)}; t++) {
+    vec4 v = knotTile(px, float(t));
+    amp[4 * t] = v.x;
+    if (4 * t + 1 < ${N_COMP}) amp[4 * t + 1] = v.y;
+    if (4 * t + 2 < ${N_COMP}) amp[4 * t + 2] = v.z;
+    if (4 * t + 3 < ${N_COMP}) amp[4 * t + 3] = v.w;
   }
-  // Hs = 4 sqrt(m0), m0 = sum a^2 / 2.
-  for (int i = 0; i < ${N_COMP}; i++) amp[i] = f.r * 0.25 * sqrt(2.0 * w[i] / max(wsum, 1e-4));
 }
 
 float crestQ(vec4 f) { return mix(0.25, 0.9, smoothstep(0.02, 0.09, f.a)); }
 
-float phaseOf(int i, vec2 xz) {
-  vec2 d = uComp[i].xy;
-  float k = 6.2831853 / uComp[i].z;
-  float omega = sqrt(9.81 * k) + k * dot(d, uCurrent);
-  return k * dot(d, xz) - omega * uTime + uComp[i].w;
+// The crests' horizontal displacement factor: CHOP, less where the waves are steep enough that it would fold the
+// surface (the Jacobian 1 − chop·Σ k a sin stays above 1 − crestQ).
+float chopOf(vec4 f, float amp[${N_COMP}]) {
+  float ka = 0.0;
+  for (int i = 0; i < ${N_COMP}; i++) ka += uComp[i].z * amp[i];
+  return min(${CHOP.toFixed(2)}, crestQ(f) / max(ka, 1e-4));
 }
+
+float phaseOf(int i, vec2 xz) { return uComp[i].z * dot(uComp[i].xy, xz - uWaveOrigin) + uComp[i].w; }
 `;
 const common = SEA_COMMON;
 
@@ -75,14 +86,13 @@ vec3 seaDisplace(vec3 world) {
   vec2 xz = world.xz;
   vec4 f = seaField(xz);
   float amp[${N_COMP}];
-  amplitudes(f, amp);
-  float q = crestQ(f);
+  amplitudes(xz, amp);
+  float c = chopOf(f, amp);
   vec3 p = world;
   for (int i = 0; i < ${N_COMP}; i++) {
+    if (amp[i] < 1e-4) continue;
     float ph = phaseOf(i, xz);
-    float k = 6.2831853 / uComp[i].z;
-    float qi = min(q / (k * max(amp[i], 1e-4) * ${N_COMP}.0), 1.0);
-    p.xz += qi * amp[i] * uComp[i].xy * cos(ph);
+    p.xz += c * amp[i] * uComp[i].xy * cos(ph);
     p.y += amp[i] * sin(ph);
   }
   return p;
@@ -238,29 +248,30 @@ void main() {
   vec2 pdy = dFdy(vPlanar);
   vec4 f = seaField(vPlanar);
   float amp[${N_COMP}];
-  amplitudes(f, amp);
-  float q = crestQ(f);
-  // Gerstner normal and crest compression (Jacobian) at this pixel; a train finer than the pixel fades out and
+  amplitudes(vPlanar, amp);
+  float chop = chopOf(f, amp);
+  // Gerstner normal and crest compression (Jacobian) at this pixel; a component finer than the pixel fades out and
   // adds to the roughness.
   vec3 n = vec3(0.0, 1.0, 0.0);
   float jac = 1.0;
   float h = 0.0;
   float lostVar = 0.0;
   for (int i = 0; i < ${N_COMP}; i++) {
-    float lambda = uComp[i].z;
+    if (amp[i] < 1e-4) continue;
+    float k = uComp[i].z;
+    float lambda = 6.2831853 / k;
     float fade = 1.0 - smoothstep(lambda * 0.15, lambda * 0.5, reach(uComp[i].xy, pdx, pdy));
-    float ph = phaseOf(i, vPlanar);
-    float k = 6.2831853 / lambda;
     float wa = k * amp[i];
-    float qi = min(q / (k * max(amp[i], 1e-4) * ${N_COMP}.0), 1.0);
+    lostVar += 0.5 * wa * wa * (1.0 - fade);
+    h += amp[i] * sin(phaseOf(i, vPlanar));
+    if (fade <= 0.0) continue;
+    float ph = phaseOf(i, vPlanar);
     float c = cos(ph);
     float s = sin(ph);
     n.x -= uComp[i].x * wa * c * fade;
     n.z -= uComp[i].y * wa * c * fade;
-    n.y -= qi * wa * s * fade;
-    jac -= qi * wa * s * ${N_COMP}.0 * 0.5 * fade;
-    h += amp[i] * s;
-    lostVar += 0.5 * wa * wa * (1.0 - fade);
+    n.y -= chop * wa * s * fade;
+    jac -= chop * wa * s * fade;
   }
   n = normalize(n);
   // Puffs: darker, rougher water ("cat's paws"), as sailors read gusts on the surface.
@@ -407,14 +418,12 @@ void main() {
 /** After the opaque scene and the boats' water masks (WATER_MASK_ORDER), so the stencil is set when it is drawn. */
 const WATER_ORDER = WATER_MASK_ORDER + 1;
 
-/** The sea state at a point, as the renderer needs it (dirTo: compass rad the waves travel towards). */
-export interface SeaSample {
-  hs: number;
-  wavelength: number;
-  dirTo: number;
-  whitecaps: number;
-  steepness: number;
-}
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** crestQ (SEA_COMMON) on the CPU. */
+const crestQ = (steepness: number) => 0.25 + 0.65 * smooth(0.02, 0.09, steepness);
 
 /** Concentric rings, dense near the centre (0.4 m) and sparse at the edge: the camera sits at the centre. */
 function polarGrid(rings: number, segments: number, r0: number, r1: number): THREE.BufferGeometry {
@@ -451,17 +460,28 @@ export class Water {
   /** Flat, very large plane beyond the detailed mesh (same shader), so the horizon is water, not seabed. */
   readonly farMesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
-  private readonly fieldData = new Float32Array(FIELD_N * FIELD_N * 4);
+  /** The window's knots' records (knot (ti, tj) at ((tj·KN) + ti)·KNOT_SLOTS), as the texture holds them. */
+  private readonly knotData = new Float32Array(KN * KN * KNOT_SLOTS);
+  private readonly texData = new Uint16Array(TILES * KN * KN * 4);
   private readonly fieldTex: THREE.DataTexture;
-  private fieldOrigin = new THREE.Vector2(NaN, NaN);
-  /** A field being filled over several frames (origin, data, next texel). */
-  private pending?: { origin: THREE.Vector2; data: Float32Array; next: number };
+  /** The window's first knot (east, north index); NaN before the first fill. */
+  private knotI = NaN;
+  private knotJ = NaN;
+  /** A window being filled over several frames (first knot, records, next knot). */
+  private pending?: { i0: number; j0: number; data: Float32Array; next: number; t: number };
   private lastRefresh = -Infinity;
-  private refL = 0;
-  private refDir = NaN;
+  /** The wave field drawn: the run's, or one from the wind alone when the run has none (fallback). */
+  private field?: WaveField;
+  private fallback?: WaveField;
+  private fallbackLocal: LocalWaves = { seaHs: 0.1, seaPeakL: 4, swellHs: 0, whitecaps: 0, steepness: 0.02 };
+  private fallbackDir = NaN;
+  /** The sim time the waves are drawn at (s). */
+  private waveTime = 0;
+  private readonly slotScratch = new Float64Array(KNOT_SLOTS);
 
   constructor(sunDir: THREE.Vector3, fogColor: THREE.Color, fogDensity: number) {
-    this.fieldTex = new THREE.DataTexture(this.fieldData, FIELD_N, FIELD_N, THREE.RGBAFormat, THREE.FloatType);
+    // Half floats: filterable on every WebGL2 device (32-bit float filtering is an extension some phones lack).
+    this.fieldTex = new THREE.DataTexture(this.texData, TILES * KN, KN, THREE.RGBAFormat, THREE.HalfFloatType);
     this.fieldTex.magFilter = THREE.LinearFilter;
     this.fieldTex.minFilter = THREE.LinearFilter;
     this.fieldTex.wrapS = this.fieldTex.wrapT = THREE.ClampToEdgeWrapping;
@@ -471,11 +491,10 @@ export class Water {
       fragmentShader: fragment,
       uniforms: {
         uTime: { value: 0 },
-        uComp: { value: Array.from({ length: N_COMP }, () => new THREE.Vector4(1, 0, 6, 0)) },
-        uCurrent: { value: new THREE.Vector2() },
+        uComp: { value: Array.from({ length: N_COMP }, () => new THREE.Vector4(1, 0, 1, 0)) },
+        uWaveOrigin: { value: new THREE.Vector2() },
         uField: { value: this.fieldTex },
-        uFieldOrigin: { value: new THREE.Vector2() },
-        uFieldCell: { value: FIELD_CELL },
+        uFieldKnot: { value: new THREE.Vector2() },
         uSunDir: { value: sunDir.clone().normalize() },
         uSunColor: { value: new THREE.Color(1, 0.96, 0.85) },
         uCloud: { value: 0 },
@@ -561,9 +580,9 @@ export class Water {
   }
 
   /** The wave uniforms (the same objects), for things drawn on the surface that must move with it. */
-  get seaUniforms(): Record<'uTime' | 'uComp' | 'uCurrent' | 'uField' | 'uFieldOrigin' | 'uFieldCell', THREE.IUniform> {
+  get seaUniforms(): Record<'uTime' | 'uComp' | 'uWaveOrigin' | 'uField' | 'uFieldKnot', THREE.IUniform> {
     const u = this.material.uniforms;
-    return { uTime: u.uTime!, uComp: u.uComp!, uCurrent: u.uCurrent!, uField: u.uField!, uFieldOrigin: u.uFieldOrigin!, uFieldCell: u.uFieldCell! };
+    return { uTime: u.uTime!, uComp: u.uComp!, uWaveOrigin: u.uWaveOrigin!, uField: u.uField!, uFieldKnot: u.uFieldKnot! };
   }
 
   /**
@@ -745,88 +764,99 @@ export class Water {
     // The ripples run downwind (Three.js xz of the compass direction the wind blows to).
     (this.material.uniforms.uWindTo!.value as THREE.Vector2).set(Math.sin(twdFrom + Math.PI), -Math.cos(twdFrom + Math.PI));
     this.setRipples();
-    if (Number.isNaN(this.fieldOrigin.x)) {
-      const hs = 0.04 + 0.3 * s * s;
-      const l = 3 + 10 * s;
-      this.fieldData.fill(0);
-      for (let i = 0; i < FIELD_N * FIELD_N; i++) this.fieldData.set([hs, l, 0.01 * s, hs / l], i * 4);
-      this.fieldTex.needsUpdate = true;
-      this.setComponents(l, twdFrom + Math.PI);
+    // Without the run's wave field (a uniform scenario), a plausible sea from the wind alone.
+    const hs = 0.04 + 0.3 * s * s;
+    const l = 3 + 10 * s;
+    this.fallbackLocal = { seaHs: hs, seaPeakL: l, swellHs: 0, whitecaps: 0.01 * s, steepness: hs / l };
+    const dirTo = twdFrom + Math.PI;
+    if (!(Math.abs(Math.atan2(Math.sin(dirTo - this.fallbackDir), Math.cos(dirTo - this.fallbackDir))) < 0.2)) {
+      this.fallbackDir = dirTo;
+      this.fallback = new WaveField(dirTo, undefined, () => this.fallbackLocal);
     }
-  }
-
-  /** The wave trains: directions spread about the mean, wavelengths about the reference. */
-  private setComponents(refL: number, dirTo: number): void {
-    this.refL = refL;
-    this.refDir = dirTo;
-    const comps = this.material.uniforms.uComp!.value as THREE.Vector4[];
-    comps.forEach((c, i) => {
-      const a = dirTo + SPREAD[i]!;
-      c.set(Math.sin(a), -Math.cos(a), Math.max(0.5, refL * FACTORS[i]!), (i * 2.399) % (2 * Math.PI));
-    });
+    if (this.field && this.field === this.fallback) this.resetField();
   }
 
   /**
-   * Keep the sea-state field round the camera up to date from `sample` (n, e → sea state at the current sim
-   * time). The first fill is immediate; after that, when the camera has moved or every few seconds, a new
-   * field is filled a few texels per frame and swapped in whole. `boat` sets the reference wavelength and
-   * direction from the sea where the user is sailing; `current` advects the waves (m/s, n/e).
+   * Keep the knot window round the camera up to date from the wave field at sim time t (the run's, or the fallback from
+   * the wind). The first fill is immediate; after that, when the camera has moved or every few seconds, a new window is
+   * filled a few knots a frame and swapped in whole. The phases are set for time t every frame.
    */
-  updateField(sample: (n: number, e: number) => SeaSample, camX: number, camZ: number, now: number, boat: SeaSample, current: { n: number; e: number }): void {
-    const ox = Math.round(camX / FIELD_CELL) * FIELD_CELL - (FIELD_N / 2) * FIELD_CELL;
-    const oz = Math.round(camZ / FIELD_CELL) * FIELD_CELL - (FIELD_N / 2) * FIELD_CELL;
-    (this.material.uniforms.uCurrent!.value as THREE.Vector2).set(current.e, -current.n);
-    const lRef = Math.max(0.6, boat.wavelength || 1);
-    const dd = Math.abs(Math.atan2(Math.sin(boat.dirTo - this.refDir), Math.cos(boat.dirTo - this.refDir)));
-    if (!(Math.abs(lRef / this.refL - 1) < 0.2) || !(dd < 0.2)) this.setComponents(lRef, boat.dirTo);
-    const fill = (origin: THREE.Vector2, data: Float32Array, from: number, to: number) => {
-      for (let k = from; k < to; k++) {
-        const i = k % FIELD_N;
-        const j = Math.floor(k / FIELD_N);
-        const x = origin.x + i * FIELD_CELL;
-        const z = origin.y + j * FIELD_CELL;
-        const s = sample(-z, x);
-        data[k * 4] = s.hs;
-        data[k * 4 + 1] = s.wavelength;
-        data[k * 4 + 2] = s.whitecaps;
-        data[k * 4 + 3] = s.steepness;
-      }
+  updateWaves(runField: WaveField | undefined, t: number, camX: number, camZ: number, now: number): void {
+    const field = runField ?? this.fallback!;
+    if (field !== this.field) {
+      this.field = field;
+      this.resetField();
+    }
+    const i0 = Math.round(camX / KNOT_M) - KN / 2;
+    const j0 = Math.round(-camZ / KNOT_M) - KN / 2;
+    const fill = (p: { i0: number; j0: number; data: Float32Array; t: number }, from: number, to: number) => {
+      for (let k = from; k < to; k++) field.knot(p.t, p.i0 + (k % KN), p.j0 + Math.floor(k / KN), p.data, k * KNOT_SLOTS);
     };
-    const total = FIELD_N * FIELD_N;
-    if (Number.isNaN(this.fieldOrigin.x)) {
-      this.fieldOrigin.set(ox, oz);
-      fill(this.fieldOrigin, this.fieldData, 0, total);
-      this.swapIn();
+    const total = KN * KN;
+    if (Number.isNaN(this.knotI)) {
+      const p = { i0, j0, data: this.knotData, t };
+      fill(p, 0, total);
+      this.swapIn(i0, j0);
       this.lastRefresh = now;
-      return;
-    }
-    const moved = Math.abs(ox - this.fieldOrigin.x) > 6 * FIELD_CELL || Math.abs(oz - this.fieldOrigin.y) > 6 * FIELD_CELL;
-    if (!this.pending && (moved || now - this.lastRefresh > 4)) {
-      this.pending = { origin: new THREE.Vector2(ox, oz), data: new Float32Array(total * 4), next: 0 };
-    }
-    const p = this.pending;
-    if (p) {
-      const to = Math.min(total, p.next + 96);
-      fill(p.origin, p.data, p.next, to);
-      p.next = to;
-      if (to >= total) {
-        this.fieldData.set(p.data);
-        this.fieldOrigin.copy(p.origin);
-        this.pending = undefined;
-        this.lastRefresh = now;
-        this.swapIn();
+    } else {
+      const moved = Math.abs(i0 - this.knotI) > 6 || Math.abs(j0 - this.knotJ) > 6;
+      if (!this.pending && (moved || now - this.lastRefresh > 4)) this.pending = { i0, j0, data: new Float32Array(total * KNOT_SLOTS), next: 0, t };
+      const p = this.pending;
+      if (p) {
+        const to = Math.min(total, p.next + 96);
+        fill(p, p.next, to);
+        p.next = to;
+        if (to >= total) {
+          this.knotData.set(p.data);
+          this.pending = undefined;
+          this.lastRefresh = now;
+          this.swapIn(p.i0, p.j0);
+        }
       }
     }
+    this.setWaveTime(t);
   }
 
-  /** New conditions (a restart): the next frame fills the whole field at once from the new sea. */
+  /** The components' phases at time t, referred to the window's first knot (double precision here, small numbers on the GPU). */
+  private setWaveTime(t: number): void {
+    this.waveTime = t;
+    const comps = this.field?.components;
+    if (!comps || Number.isNaN(this.knotI)) return;
+    const e0 = this.knotI * KNOT_M;
+    const n0 = this.knotJ * KNOT_M;
+    const u = this.material.uniforms.uComp!.value as THREE.Vector4[];
+    for (let i = 0; i < N_COMP; i++) {
+      const c = comps[i]!;
+      const ph = c.phase + c.k * (c.dn * n0 + c.de * e0) - c.omega * t;
+      u[i]!.set(c.de, -c.dn, c.k, ph - 2 * Math.PI * Math.floor(ph / (2 * Math.PI)));
+    }
+    (this.material.uniforms.uWaveOrigin!.value as THREE.Vector2).set(e0, -n0);
+  }
+
+  /** New conditions (a restart): the next frame fills the whole window at once from the new sea. */
   resetField(): void {
-    this.fieldOrigin.set(NaN, NaN);
+    this.knotI = this.knotJ = NaN;
     this.pending = undefined;
   }
 
-  private swapIn(): void {
-    (this.material.uniforms.uFieldOrigin!.value as THREE.Vector2).copy(this.fieldOrigin);
+  /** The window's records into the texture (half floats, tile by tile), the window starting at knot (i0, j0). */
+  private swapIn(i0: number, j0: number): void {
+    this.knotI = i0;
+    this.knotJ = j0;
+    const d = this.knotData;
+    const out = this.texData;
+    const toHalf = THREE.DataUtils.toHalfFloat;
+    const row = TILES * KN * 4;
+    for (let tj = 0; tj < KN; tj++) {
+      for (let ti = 0; ti < KN; ti++) {
+        const src = (tj * KN + ti) * KNOT_SLOTS;
+        for (let tile = 0; tile < TILES; tile++) {
+          const dst = tj * row + (tile * KN + ti) * 4;
+          for (let c = 0; c < 4; c++) out[dst + c] = toHalf(d[src + tile * 4 + c]!);
+        }
+      }
+    }
+    (this.material.uniforms.uFieldKnot!.value as THREE.Vector2).set(i0, j0);
     this.fieldTex.needsUpdate = true;
   }
 
@@ -837,44 +867,75 @@ export class Water {
     this.farMesh.position.z = camera.position.z;
   }
 
-  /** The field (bilinear, as the GPU samples it) at a world point. */
-  private fieldAt(x: number, z: number): [number, number, number, number] {
-    const o = Number.isNaN(this.fieldOrigin.x) ? new THREE.Vector2() : this.fieldOrigin;
-    const fx = Math.min(FIELD_N - 1, Math.max(0, (x - o.x) / FIELD_CELL));
-    const fz = Math.min(FIELD_N - 1, Math.max(0, (z - o.y) / FIELD_CELL));
-    const i = Math.min(FIELD_N - 2, Math.floor(fx));
-    const j = Math.min(FIELD_N - 2, Math.floor(fz));
-    const tx = fx - i;
-    const tz = fz - j;
-    const d = this.fieldData;
-    const out: [number, number, number, number] = [0, 0, 0, 0];
-    for (let c = 0; c < 4; c++) {
-      const a = d[(j * FIELD_N + i) * 4 + c]!;
-      const b = d[(j * FIELD_N + i + 1) * 4 + c]!;
-      const e = d[((j + 1) * FIELD_N + i) * 4 + c]!;
-      const f = d[((j + 1) * FIELD_N + i + 1) * 4 + c]!;
-      out[c] = (a * (1 - tx) + b * tx) * (1 - tz) + (e * (1 - tx) + f * tx) * tz;
+  /** A knot record at a world point (bilinear, as the GPU samples the window; the field itself outside the window). */
+  private slotsAt(x: number, z: number): Float64Array {
+    const out = this.slotScratch;
+    const e = x;
+    const n = -z;
+    const px = e / KNOT_M - this.knotI;
+    const py = n / KNOT_M - this.knotJ;
+    if (!(px >= 0.5 && py >= 0.5 && px <= KN - 0.5 && py <= KN - 0.5)) {
+      if (this.field) return this.field.knotsAt(this.waveTime, n, e, out);
+      out.fill(0);
+      return out;
     }
+    const fx = px - 0.5;
+    const fy = py - 0.5;
+    const i = Math.min(KN - 2, Math.floor(fx));
+    const j = Math.min(KN - 2, Math.floor(fy));
+    const tx = fx - i;
+    const ty = fy - j;
+    const d = this.knotData;
+    const a = (j * KN + i) * KNOT_SLOTS;
+    const b = a + KNOT_SLOTS;
+    const c = a + KN * KNOT_SLOTS;
+    const dd = c + KNOT_SLOTS;
+    for (let k = 0; k < KNOT_SLOTS; k++) out[k] = (d[a + k]! * (1 - tx) + d[b + k]! * tx) * (1 - ty) + (d[c + k]! * (1 - tx) + d[dd + k]! * tx) * ty;
     return out;
   }
 
-  /** CPU copy of the shader's surface height at a world point (for floating objects and the boats' motion). */
-  heightAt(x: number, z: number, time: number): number {
-    const [hs, lp] = this.fieldAt(x, z);
-    const comps = this.material.uniforms.uComp!.value as THREE.Vector4[];
-    const cur = this.material.uniforms.uCurrent!.value as THREE.Vector2;
-    const w = comps.map((c) => {
-      const r = Math.log(c.z / Math.max(lp, 0.3));
-      return Math.exp(-(r * r) / (2 * SPECTRUM_WIDTH * SPECTRUM_WIDTH));
-    });
-    const wsum = w.reduce((a, b) => a + b, 0);
+  /** The sea state the water is drawn with at a world point: total Hs, peak wavelength, whitecaps, steepness. */
+  seaAt(x: number, z: number): { hs: number; wavelength: number; whitecaps: number; steepness: number } {
+    const s = this.slotsAt(x, z);
+    return { hs: s[KNOT_HS]!, wavelength: s[KNOT_PEAK_L]!, whitecaps: s[KNOT_WHITECAPS]!, steepness: s[KNOT_STEEPNESS]! };
+  }
+
+  /**
+   * The drawn surface's height at a world point (x, z), at the time the waves are drawn (for floating objects and the
+   * boats' heave and pitch): the vertices are displaced sideways as well as up (Gerstner), so the point whose displaced
+   * position is (x, z) is found first (x₀ = x − D(x₀), a few fixed-point steps), then its height.
+   */
+  heightAt(x: number, z: number): number {
+    const comps = this.field?.components;
+    if (!comps || Number.isNaN(this.knotI)) return 0;
+    const s = this.slotsAt(x, z);
+    let ka = 0;
+    for (let i = 0; i < N_COMP; i++) ka += comps[i]!.k * s[i]!;
+    const chop = Math.min(CHOP, crestQ(s[KNOT_STEEPNESS]!) / Math.max(ka, 1e-4));
+    const t = this.waveTime;
+    let e0 = x;
+    let n0 = -z;
+    for (let it = 0; it < 4; it++) {
+      let de = 0;
+      let dn = 0;
+      for (let i = 0; i < N_COMP; i++) {
+        const a = s[i]!;
+        if (a < 1e-4) continue;
+        const c = comps[i]!;
+        const w = chop * a * Math.cos(c.k * (c.dn * n0 + c.de * e0) - c.omega * t + c.phase);
+        de += w * c.de;
+        dn += w * c.dn;
+      }
+      e0 = x - de;
+      n0 = -z - dn;
+    }
     let h = 0;
-    comps.forEach((c, i) => {
-      const amp = hs * 0.25 * Math.sqrt((2 * w[i]!) / Math.max(wsum, 1e-4));
-      const k = (2 * Math.PI) / c.z;
-      const omega = Math.sqrt(G * k) + k * (c.x * cur.x + c.y * cur.y);
-      h += amp * Math.sin(k * (c.x * x + c.y * z) - omega * time + c.w);
-    });
+    for (let i = 0; i < N_COMP; i++) {
+      const a = s[i]!;
+      if (a < 1e-4) continue;
+      const c = comps[i]!;
+      h += a * Math.sin(c.k * (c.dn * n0 + c.de * e0) - c.omega * t + c.phase);
+    }
     return h;
   }
 }

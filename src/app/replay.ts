@@ -250,6 +250,11 @@ export interface Recording {
    * §2.3). Absent (every race recorded before): the table without one, so an older recording re-sails as it was sailed.
    */
   aiSpinPolar?: boolean;
+  /**
+   * A run in which the boats felt the waves (src/sim/env/waves.ts; 29 Dec 2026). Absent (every run recorded before):
+   * a flat sea, so an older recording re-sails as it was sailed.
+   */
+  waves?: boolean;
 }
 
 export function encodeInputs(log: readonly InputLogEntry[]): InputRow[] {
@@ -315,6 +320,7 @@ export function parseRecording(json: unknown): Recording {
   if (r.dart !== 'loaded' && r.dart !== 'none') throw new Error('replay: bad dart flag');
   if (r.markRoomPenalties !== undefined && typeof r.markRoomPenalties !== 'boolean') throw new Error('replay: bad mark-room flag');
   if (r.aiSpinPolar !== undefined && typeof r.aiSpinPolar !== 'boolean') throw new Error('replay: bad AI spinnaker-table flag');
+  if (r.waves !== undefined && typeof r.waves !== 'boolean') throw new Error('replay: bad waves flag');
   return r as Recording;
 }
 

@@ -14,7 +14,8 @@ import type { IndicatorType } from '../app/windIndicator';
 import { SquibModel, sailFill } from './squibModel';
 import type { CrewBuild } from './crew';
 import type { SquibTypeId } from '../sim/boat/squib';
-import { Water, type SeaSample } from './water';
+import { Water } from './water';
+import type { WaveField } from '../sim/env/waves';
 import { PlanarReflection } from './reflection';
 import { PostPipeline } from './post';
 import { WakeTrail, HullFoam, BowSpray } from './boatWater';
@@ -42,8 +43,12 @@ export type CameraMode = 'chase' | 'scenic' | 'helm' | 'orbit' | 'drone' | 'top'
 export interface SceneEnvironment {
   puffs: readonly Puff[];
   windAgainstTide: boolean;
-  /** The modelled sea state (n, e → waves) at the current sim time: the water surface follows it. */
-  sea?: (n: number, e: number) => SeaSample;
+  /**
+   * The wave field the boats sail on (src/sim/env/waves.ts): the water draws it at the boats' own time. `felt`: the
+   * physics rolls the boats with it, so their heel already holds the waves' roll and the drawing adds none (it still
+   * heaves and pitches them, which the physics does not model). Without a field, a sea from the wind alone.
+   */
+  waves?: { field?: WaveField; felt: boolean };
   /** River Dart state (when the geodata is loaded). */
   dart?: Omit<DartUpdate, 'camera' | 'time'>;
   /**
@@ -966,10 +971,14 @@ export class SceneView {
       this.water.setWind(curr.twsGround, curr.twdGround);
       this.lastWind = { tws: curr.twsGround, twd: curr.twdGround, wat };
     }
-    if (env?.sea) this.water.updateField(env.sea, this.camera.position.x, this.camera.position.z, time, env.sea(n, e), curr.current);
+    // The waves at the boats' own time (between the last two physics states), so the sea drawn is the one sailed.
+    const waveT = prev.t + (curr.t - prev.t) * alpha;
+    this.water.updateWaves(env?.waves?.field, waveT, this.camera.position.x, this.camera.position.z, time);
+    const felt = env?.waves?.felt ?? false;
 
-    // Visual-only wave response: the hull floats on the surface over its waterplane (heave, pitch, roll).
-    rideWaves((wx, wz) => this.water.heightAt(wx, wz, time), x, z, heading, this.rideTarget);
+    // The hull floats on the surface over its waterplane: heave and pitch (the physics has neither), and roll unless
+    // the physics already rolls her with the waves.
+    rideWaves((wx, wz) => this.water.heightAt(wx, wz), x, z, heading, this.rideTarget);
     easeRide(this.ride, this.rideTarget, frameDt, !this.rideStarted);
     this.rideStarted = true;
     const prevPos = this.boatRoot.position.clone();
@@ -978,7 +987,7 @@ export class SceneView {
     const sink = dmg ? THREE.MathUtils.lerp(prev.damage?.sinkage ?? dmg.sinkage, dmg.sinkage, alpha) : 0;
     const trim = dmg ? THREE.MathUtils.lerp(prev.damage?.trim ?? dmg.trim, dmg.trim, alpha) : 0;
     this.boatRoot.position.set(x, this.ride.heave - sink, z);
-    orientBoat(this.boatRoot, heading, heel + this.ride.roll, this.ride.pitch - trim);
+    orientBoat(this.boatRoot, heading, heel + (felt ? 0 : this.ride.roll), this.ride.pitch - trim);
     this.boat.setDamage(dmg, frameDt);
     this.boat.setViewDistance(this.camera.position.distanceTo(this.boatRoot.position));
     const moved = prevPos.distanceTo(this.boatRoot.position);
@@ -1017,7 +1026,8 @@ export class SceneView {
     this.bowDrop = Number.isFinite(this.bowY) && frameDt > 0 ? (bowY - this.bowY) / frameDt : 0;
     this.bowY = bowY;
     // The cue state for this frame, from the snapshots (src/render/cues.ts); the water's puffs come from it.
-    const seaHere = env?.sea ? env.sea(n, e) : undefined;
+    // The wave height the water is drawn with here (wind sea and swell), for the spray cue.
+    const seaHere = env?.waves?.field ? this.water.seaAt(x, z) : undefined;
     this.cues = deriveCues(prev, curr, alpha, {
       puffs: env?.puffs ?? [], gustFactor: env?.gustFactor ?? 1, waveHeight: seaHere ? seaHere.hs : 0, bowDrop: this.bowDrop,
       contact: env?.contact, grounding: env?.grounding,
@@ -1031,7 +1041,7 @@ export class SceneView {
     if (this.showForces) this.arrows.update(curr, this.boat.anchors, this.boatRoot.position);
     this.teaching.update(curr, this.boatRoot.position, 0);
     this.gustOutlines.update(this.cues.puffs, n, e, 0);
-    this.updateFloats(x, z, time);
+    this.updateFloats(x, z);
     this.updateCamera(heading, frameDt, moved, heel);
 
     if (this.graphics.atmosphere && this.horizon) this.updateFogColour();
@@ -1054,9 +1064,9 @@ export class SceneView {
       this.course.setWind(curr.twdGround, env.windAt, curr.twsGround);
       if (env.course.committeeHeading) this.course.setCommitteeHeading(env.course.committeeHeading);
       this.course.setLaylines(env.course.laylines);
-      this.course.update(env.course.nextLeg, env.course.phase, env.course.showLabels, time, { height: (cx, cz) => this.water.heightAt(cx, cz, time), dt: frameDt });
+      this.course.update(env.course.nextLeg, env.course.phase, env.course.showLabels, time, { height: (cx, cz) => this.water.heightAt(cx, cz), dt: frameDt });
     }
-    if (env?.fleet && this.fleet.count) this.fleet.update(env.fleet.prev, env.fleet.curr, alpha, time, frameDt, (fx, fz) => this.water.heightAt(fx, fz, time), env.fleet.showLabels);
+    if (env?.fleet && this.fleet.count) this.fleet.update(env.fleet.prev, env.fleet.curr, alpha, time, frameDt, (fx, fz) => this.water.heightAt(fx, fz), env.fleet.showLabels, felt);
     this.drawReflection();
     VIEWPORT.uViewportH.value = this.renderer.getDrawingBufferSize(this.bufferSize).y;
     this.clearMasthead();
@@ -1420,7 +1430,7 @@ export class SceneView {
     this.water.setPuffsNE(this.shaderPuffs);
   }
 
-  private updateFloats(bx: number, bz: number, time: number): void {
+  private updateFloats(bx: number, bz: number): void {
     const cell = 70;
     const r = 9;
     const cx = Math.round(bx / cell);
@@ -1438,7 +1448,7 @@ export class SceneView {
         const x = gx * cell + jx;
         const z = gz * cell + jz;
         if (this.depthAt && this.depthAt(-z, x) < 2) continue;
-        m.makeTranslation(x, this.water.heightAt(x, z, time) + 0.05, z);
+        m.makeTranslation(x, this.water.heightAt(x, z) + 0.05, z);
         this.floats.setMatrixAt(i++, m);
       }
     }

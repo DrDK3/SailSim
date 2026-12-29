@@ -67,6 +67,7 @@ RDYC's approval of its name and burgee (20 Nov 2026).
 | Learn map | on |
 | Mark-room penalties (rule 18, simplified) | off |
 | After a race: one observation and Race it again (prototype) | on |
+| The boats feel the waves | on |
 
 ## Releases
 

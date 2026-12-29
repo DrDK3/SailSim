@@ -240,6 +240,19 @@ export function aiSpinPolarFor(w: WeekId): boolean {
   return w.index >= AI_SPIN_POLAR_FROM_WEEK_INDEX;
 }
 
+/**
+ * The first week whose course (and its targets) is sailed with the boats feeling the waves (src/sim/env/waves.ts; owner,
+ * 29 Dec 2026): 2027-W01, Monday 4 Jan 2027, so no week changes how it is sailed part-way through. If this is released on
+ * or after that Monday, move it to the following week.
+ */
+export const WAVES_FROM_WEEK = '2027-W01';
+const WAVES_FROM_WEEK_INDEX = weekOf(new Date('2027-01-04T12:00:00Z')).index;
+
+/** Whether a week's course and targets are sailed with the boats feeling the waves: from WAVES_FROM_WEEK on. */
+export function wavesFor(w: WeekId): boolean {
+  return w.index >= WAVES_FROM_WEEK_INDEX;
+}
+
 /** The best-time key for a week (kept apart from every other best). */
 export const weeklyKey = (w: WeekId): string => ruleKey(`weekly:${w.key}`);
 /** The best-time key for a week's long course. */

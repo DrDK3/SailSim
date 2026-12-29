@@ -11,7 +11,7 @@ import { ADJECTIVES as A2, CREATURES as C2, LIMITS, handle, memoryStore } from '
 import { ADJECTIVES, CREATURES } from '../../src/app/safeNames';
 import { SimController } from '../../src/app/controller';
 import { OTHER_ENGINE_TOLERANCE_S, identicalTiming, plausibility, verifySubmission, type Submission } from '../../src/app/clubVerify';
-import { weeklyCourse, rotation } from '../../src/app/weekly';
+import { weeklyCourse, rotation, wavesFor } from '../../src/app/weekly';
 import { AiSkipper, aiSkill } from '../../src/sim/ai/skipper';
 import { submissionRequest } from '../../src/app/clubTable';
 import { rowRecording, type Recording } from '../../src/app/replay';
@@ -98,7 +98,8 @@ function practiceDate(): Date {
 function genuineRun(at: Date): { rec: Recording; timeS: number } {
   const w = weeklyCourse(at);
   const c = new SimController();
-  expect(c.restart(structuredClone(w.scenario))).toBe(true);
+  // As the app sails the week's course: with the waves felt only from the week they reached it (src/app/weekly.ts).
+  expect(c.restart(structuredClone(w.scenario), { waves: wavesFor(w.week) })).toBe(true);
   const s = c.race!.session;
   const you = s.fleet.boat('you')!;
   const sk = new AiSkipper(you, s, aiSkill('good', 1, 0, 1), 0);

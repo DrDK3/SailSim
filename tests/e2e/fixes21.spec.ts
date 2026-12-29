@@ -112,9 +112,9 @@ test('§3.1: Settings → Advanced, the switches (axe-clean); plain words off gi
   await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 30_000 * CI_SLOW });
   const flags = page.getByTestId('feature-flags');
   await flags.scrollIntoViewIfNeeded();
-  // Six since the design handover of 23 Nov 2026 (raceRetry, its item 10's prototype, on).
-  await expect(flags.getByRole('checkbox')).toHaveCount(6);
-  for (const f of ['spinnaker', 'riverHotSwap', 'plainLanguage', 'learnMap', 'raceRetry']) await expect(page.getByTestId(`flag-${f}`)).toBeChecked();
+  // Seven: raceRetry (the design handover's item 10, 23 Nov 2026) and waves (the boats feel the waves, 29 Dec 2026), both on.
+  await expect(flags.getByRole('checkbox')).toHaveCount(7);
+  for (const f of ['spinnaker', 'riverHotSwap', 'plainLanguage', 'learnMap', 'raceRetry', 'waves']) await expect(page.getByTestId(`flag-${f}`)).toBeChecked();
   await expect(page.getByTestId('flag-markRoomPenalties')).not.toBeChecked();
   const axe = await new AxeBuilder({ page }).include('[data-testid="feature-flags"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(axe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
