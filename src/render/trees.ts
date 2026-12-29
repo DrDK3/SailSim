@@ -230,7 +230,9 @@ const STRIDE = 7;
 export class Woodland {
   readonly group = new THREE.Group();
   private readonly chunks = new Map<string, Chunk>();
-  private readonly material = leafMaterial();
+  private readonly material = leafMaterial(true);
+  /** Conifers keep their needles all year: the same foliage without the season. */
+  private readonly coniferMaterial = leafMaterial(false);
   private readonly geo = {
     broadNear: Array.from({ length: BROAD_KINDS }, (_, k) => broadleaf(1, k)),
     broadFar: Array.from({ length: BROAD_KINDS }, (_, k) => broadleaf(0, k)),
@@ -429,11 +431,11 @@ export class Woodland {
       if (c.meshes) this.dropMeshes(c);
       if (!c.trees.broad.length && !c.trees.conifer.length) continue;
       const list: THREE.InstancedMesh[] = [];
-      const add = (trees: Float32Array, kinds: number, geos: THREE.BufferGeometry[], impostor: THREE.Material) => {
+      const add = (trees: Float32Array, kinds: number, geos: THREE.BufferGeometry[], impostor: THREE.Material, crown: THREE.Material) => {
         for (let k = 0; k < kinds; k++) {
           const sub = byKind(trees, kinds, k);
           if (!sub.length) continue;
-          const m = band === 'impostor' ? this.mesh(sub, this.geo.impostor, impostor) : this.mesh(sub, geos[k]!);
+          const m = band === 'impostor' ? this.mesh(sub, this.geo.impostor, impostor) : this.mesh(sub, geos[k]!, crown);
           if (band === 'impostor') m.castShadow = false;
           list.push(m);
           if (band === 'impostor') break;
@@ -443,8 +445,8 @@ export class Woodland {
       // so the far chunks cost the draw calls they did before the shapes (package C: sail-close stayed within the
       // Smooth budget of 700 calls).
       const near = band === 'near';
-      add(c.trees.broad, near ? BROAD_KINDS : 1, near ? this.geo.broadNear : this.geo.broadFar, this.impostorMat.broad);
-      add(c.trees.conifer, near ? CONIFER_KINDS : 1, near ? this.geo.coniferNear : this.geo.coniferFar, this.impostorMat.conifer);
+      add(c.trees.broad, near ? BROAD_KINDS : 1, near ? this.geo.broadNear : this.geo.broadFar, this.impostorMat.broad, this.material);
+      add(c.trees.conifer, near ? CONIFER_KINDS : 1, near ? this.geo.coniferNear : this.geo.coniferFar, this.impostorMat.conifer, this.coniferMaterial);
       c.meshes = { near: band === 'near', band, list };
       if (list.length) this.group.add(...list);
       this.built.add(c);
@@ -483,13 +485,132 @@ function impostorMaterial(kind: 'broad' | 'conifer'): THREE.MeshStandardMaterial
   const map = silhouette(kind);
   const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true, roughness: 0.95, metalness: 0, envMapIntensity: 0.35 });
   if (!map) m.color.set(kind === 'broad' ? 0x42552c : 0x2a4529);
+  m.onBeforeCompile = (shader) => {
+    foliage(shader, kind === 'broad', !!map);
+  };
+  m.customProgramCacheKey = () => `impostor-${kind}-${!!map}`;
   return m;
 }
 
+/**
+ * The trees' wind and season (graphics tranche 3), shared by every tree material: the wind (three.js x, z: the way
+ * it blows, m/s) from the wind field where the camera looks, the clock (s) and the day of the year.
+ */
+export const FOLIAGE = {
+  uFoliageTime: { value: 0 },
+  uFoliageWind: { value: new THREE.Vector2() },
+  uFoliageDay: { value: 196 },
+};
+
+/** The day of the year (1 … 366) of a time (ms since 1970, UTC). */
+export function dayOfYear(epochMs: number): number {
+  const d = new Date(epochMs);
+  return Math.floor((epochMs - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000) + 1;
+}
+
+/**
+ * How a broadleaf crown looks on a day of the year, for a tree whose timing is `seed` (0 … 1, ±9 days): leafOn
+ * (0 bare … 1 in leaf), fresh (spring's light green) and turn (autumn's colour), each 0 … 1. Devon's woods (E: budburst
+ * from mid April, full leaf by late May, colour from early October, bare by late November).
+ */
+export function season(day: number, seed = 0.5): { leafOn: number; fresh: number; turn: number } {
+  const d = day + (seed - 0.5) * 18;
+  const ss = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  return {
+    leafOn: ss(102, 125, d) * (1 - ss(312, 340, d)),
+    fresh: ss(102, 118, d) * (1 - ss(135, 165, d)),
+    turn: ss(272, 302, d),
+  };
+}
+
+/**
+ * Shader additions for a tree material: the crown bends downwind (most at its top), swaying with gusts that sweep
+ * through the wood at the wind's speed, its leaves fluttering; with `seasonal`, a broadleaf crown changes colour
+ * through the year (the season() above, in the shader), about one tree in seven evergreen (holm oak, holly).
+ */
+function foliage(shader: THREE.WebGLProgramParametersWithUniforms, seasonal: boolean, mapped = false): void {
+  shader.uniforms.uFoliageTime = FOLIAGE.uFoliageTime;
+  shader.uniforms.uFoliageWind = FOLIAGE.uFoliageWind;
+  shader.uniforms.uFoliageDay = FOLIAGE.uFoliageDay;
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uFoliageTime;
+      uniform vec2 uFoliageWind;
+      varying float vTreeSeed;
+      varying float vTreeCrown;`,
+    )
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+      {
+        vec3 tBase = instanceMatrix[3].xyz;
+        mat3 tM = mat3(instanceMatrix);
+        float tH = length(tM[1]);
+        float tU = length(uFoliageWind);
+        vec2 tDir = tU > 0.01 ? uFoliageWind / tU : vec2(1.0, 0.0);
+        vTreeSeed = fract(sin(dot(tBase.xz, vec2(12.9898, 78.233))) * 43758.5453);
+        // Gusts sweep downwind through the wood at about the wind's speed; each tree sways at its own phase too.
+        float tPh = uFoliageTime * 1.7 - dot(tBase.xz, tDir) * 1.7 / max(tU, 2.0) + vTreeSeed * 1.9;
+        float tBend = clamp(position.y, 0.0, 1.2);
+        tBend *= tBend;
+        // Lean and sway ~ U² (E: about 5 % of the height at 8 m/s, half of it swinging), leaves fluttering.
+        float tSway = 0.0006 * tU * tU * (1.0 + 0.6 * sin(tPh) + 0.25 * sin(tPh * 2.3 + 1.7));
+        vec3 tOff = vec3(tDir.x, 0.0, tDir.y) * tSway * tH * tBend;
+        tOff += 0.0008 * tU * tH * tBend * vec3(sin(uFoliageTime * 7.0 + position.x * 13.0 + tPh), 0.3 * sin(uFoliageTime * 5.1 + position.y * 17.0), cos(uFoliageTime * 6.3 + position.z * 11.0));
+        // The world offset into the tree's own frame (rotated about the vertical and scaled).
+        vec3 tL = transpose(tM) * tOff;
+        transformed += tL / vec3(dot(tM[0], tM[0]), dot(tM[1], tM[1]), dot(tM[2], tM[2]));
+      }
+      #else
+      vTreeSeed = 0.5;
+      #endif
+      #ifdef USE_COLOR
+      vTreeCrown = ${mapped ? '1.0' : 'step(color.r * 1.05, color.g)'};
+      #else
+      vTreeCrown = 1.0;
+      #endif`,
+    );
+  if (!seasonal) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTreeSeed;\nvarying float vTreeCrown;');
+    return;
+  }
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\nuniform float uFoliageDay;\nvarying float vTreeSeed;\nvarying float vTreeCrown;`)
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      if (fract(vTreeSeed * 13.7) > 0.14) {
+        float sd = uFoliageDay + (vTreeSeed - 0.5) * 18.0;
+        float leafOn = smoothstep(102.0, 125.0, sd) * (1.0 - smoothstep(312.0, 340.0, sd));
+        float fresh = smoothstep(102.0, 118.0, sd) * (1.0 - smoothstep(135.0, 165.0, sd));
+        float turn = smoothstep(272.0, 302.0, sd);
+        vec3 sc = diffuseColor.rgb;
+        float sl = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+        // Spring: lighter and yellower. Autumn: gold (birch, ash) to bronze and russet (oak, beech), staggered.
+        vec3 spring = sc * vec3(1.15, 1.3, 0.62);
+        vec3 hue = mix(vec3(1.5, 0.92, 0.2), vec3(1.25, 0.55, 0.16), fract(vTreeSeed * 7.3));
+        hue = mix(hue, vec3(0.95, 1.05, 0.25), step(0.82, fract(vTreeSeed * 3.1)) * 0.7);
+        vec3 autumn = hue * sl * mix(0.6, 1.0, smoothstep(272.0, 290.0, sd));
+        // Bare: grey-brown twigs (from afar a winter wood reads as a purple-brown haze).
+        vec3 bare = vec3(1.05, 0.88, 0.84) * sl;
+        vec3 seasonal = mix(bare, mix(mix(sc, spring, fresh), autumn, turn), leafOn);
+        diffuseColor.rgb = mix(diffuseColor.rgb, seasonal, vTreeCrown);
+      }`,
+    );
+}
+
 /** Foliage: clumps of light and shade over each crown (noise in the tree's own frame, offset per tree). */
-function leafMaterial(): THREE.MeshStandardMaterial {
+function leafMaterial(seasonal: boolean): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, envMapIntensity: 0.35 });
+  m.customProgramCacheKey = () => `leaf-${seasonal}`;
   m.onBeforeCompile = (shader) => {
+    foliage(shader, seasonal);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLeaf;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = position * vec3(7.0, 9.0, 7.0) + instanceMatrix[3].xyz * 0.37;');

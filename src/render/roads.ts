@@ -399,6 +399,8 @@ export class RoadNetwork {
     }
     // Little of the sky's reflection (as the terrain): a matt surface; otherwise dark asphalt reads pale blue.
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, envMapIntensity: 0.25, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+    // Rain stands in puddles on the roads and pavements (materialFx.ts addWetness).
+    mat.userData.puddles = true;
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec3 aRoad;\nattribute vec3 aKind;\nvarying vec3 vRoad;\nvarying vec3 vKind;\nvarying vec3 vRoadWorld;')

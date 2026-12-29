@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NEUTRAL_HOOKS } from './materialFx';
 import { CSM } from 'three/addons/csm/CSM.js';
 
 /**
@@ -130,8 +131,14 @@ export class SunLight {
    * possibly the cascades' set-up: such a material can be redrawn with a simpler lighting model.
    */
   isPlain(m: THREE.Material): boolean {
-    const base = this.bases.get(m.onBeforeCompile) ?? m.onBeforeCompile;
-    return base === THREE.Material.prototype.onBeforeCompile;
+    // Through the cascades' hook and any neutral one (the rain's wetness, materialFx.ts) to what is underneath.
+    let h = m.onBeforeCompile;
+    for (let i = 0; i < 6; i++) {
+      const under = this.bases.get(h) ?? NEUTRAL_HOOKS.get(h);
+      if (!under) break;
+      h = under;
+    }
+    return h === THREE.Material.prototype.onBeforeCompile;
   }
 
   /** The camera's projection changed (resize): re-split the cascades. */

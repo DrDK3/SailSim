@@ -715,6 +715,59 @@ export class SoundScape {
     s.stop(t + len + 0.05);
   }
 
+  /**
+   * Thunder `delay` seconds from now, for a strike `distanceM` away (lightning.ts): a crack when it is close, then the
+   * rumble rolling on in swells as the sound arrives from along the bolt, longer and lower the further it is (the air
+   * takes the high notes first; E: for the ear).
+   */
+  thunder(distanceM: number, delay: number, seed = 0.5): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || !this.buses || !this.noise) return;
+    let k = 0;
+    const rnd = () => {
+      const x = Math.sin((seed * 1000 + k++) * 12.9898) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const t = ctx.currentTime + Math.max(0, delay);
+    const near = Math.min(1, 1500 / Math.max(distanceM, 300));
+    const len = Math.min(9, 2.5 + distanceM / 1500);
+    const level = 0.08 + 0.5 * near;
+    const s = ctx.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(220 + 900 * near, t);
+    lp.frequency.exponentialRampToValueAtTime(70 + 60 * near, t + len);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(level, t + 0.08 + 0.4 * (1 - near));
+    const swells = 4;
+    for (let i = 1; i <= swells; i++) {
+      const at = t + (len * (i + 0.4 * (rnd() - 0.5))) / (swells + 1);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * (0.35 + 0.65 * rnd()) * (1 - i / (swells + 2))), at);
+    }
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    s.connect(lp).connect(g).connect(this.buses.ambience);
+    s.start(t, rnd() * 1.5);
+    s.stop(t + len + 0.1);
+    if (near > 0.5) {
+      // The crack of a strike close by: a sharp burst of broadband noise before the rumble.
+      const c = ctx.createBufferSource();
+      c.buffer = this.noise;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(900, t);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0001, t);
+      cg.gain.exponentialRampToValueAtTime(0.6 * near, t + 0.01);
+      cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      c.connect(hp).connect(cg).connect(this.buses.ambience);
+      c.start(t, rnd() * 1.5);
+      c.stop(t + 0.3);
+    }
+  }
+
   /** The page was hidden or shown again: hidden, the frames stop, so the sound pauses too. */
   setHidden(hidden: boolean): void {
     if (!this.ctx) return;

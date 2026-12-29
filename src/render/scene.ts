@@ -2,7 +2,6 @@ import { lambertOf, loadFix, measureMaterials, saveFix, type MaterialCheck, type
 import * as THREE from 'three';
 import { DEFAULT_SPINNAKER_COLOURS, SPINNAKER_COLOURS, type SpinnakerColourId } from './spinnakerView';
 import { disposeObject } from './dispose';
-import { Sky } from 'three/addons/objects/Sky.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BoatSnapshot } from '../sim/simulation';
 import type { BoatParams } from '../sim/boat/params';
@@ -21,7 +20,7 @@ import { PostPipeline } from './post';
 import { WakeMap } from './wakeMap';
 import { StreamMap, STREAM_METRES } from './streamMap';
 import { WakeTrail, HullFoam, BowSpray, Spindrift } from './boatWater';
-import { SUN_THROUGH, VIEWPORT } from './materialFx';
+import { SUN_THROUGH, VIEWPORT, WET, prepareWetness, wetnessAfter } from './materialFx';
 import { DEFAULT_CAMERA_MOTION, loadGraphics, pixelRatioFor, saveGraphics, type GraphicsSettings } from './graphics';
 import { ForceArrows } from './arrows';
 import { TeachingOverlay } from './teaching';
@@ -34,6 +33,10 @@ import { FleetView, type FleetBoatLook, type FleetPose } from './fleet';
 import type { ResolvedCourse } from '../sim/course/course';
 import type { Course } from '../sim/course/types';
 import type { SkyState } from '../sim/env/sky';
+import { CLOUD_KM, PhysicalSky } from './physicalSky';
+import { mieExtinction } from './atmosphere';
+import { VolumetricClouds } from './volumetricClouds';
+import { Lightning, type Strike } from './lightning';
 import { daylight } from '../sim/env/sun';
 import { CloudDome, Rain } from './weather';
 import { CueMemory, cameraFeel, deriveCues, selectPuffsForShader, type CuePuff, type CueState } from './cues';
@@ -90,12 +93,58 @@ const HELM_FOV_MIN = 20;
 const DRONE_MAX_DISTANCE = 6000;
 const DRONE_START = { back: 140, up: 95 };
 const SUN_ELEVATION = 38 * (Math.PI / 180);
-/** How bright the sky is drawn (and reflected) relative to three.js's sky model (E, matched by eye). */
+/**
+ * How bright the sky is drawn (and reflected): the sky's light is a fraction of the sun's above the air
+ * (physicalSky.ts), drawn at this many render units (E, matched by eye to the old sky's noon blue; the image
+ * lighting below is divided by the old gain, 0.45, so the fill on the boats and the hills is as before at noon).
+ */
+const SKY_E = 11;
 const SKY_GAIN = 0.45;
+/**
+ * The image lighting's gain over the old sky's setting: the physical sky is bluer and dimmer than the old one was
+ * drawn, so the fill on shaded walls and the woods is brought back to the photo round's (E, matched to the old noon
+ * pictures' brightness); and its colour balanced part way towards neutral (ENV_BALANCE, a camera's white balance).
+ */
+const ENV_GAIN = 2.3;
+const ENV_BALANCE: [number, number, number] = [1.1, 1, 0.82];
+/** The sky's light on a level surface at the reference noon (38°, clear; per unit of the sun's, atmosphere.ts). */
+const SKY_IRR_NOON = 0.113;
+/** The sun's luminance through the reference noon's air (atmosphere.ts transmittance at 38°, clear). */
+const SUN_T_NOON = 0.69;
 const SUN_AZIMUTH = 200 * (Math.PI / 180);
 const FOG = new THREE.Color(0xc4d6e2);
 const SUN_COLOUR = new THREE.Color();
 const FOG_OVERCAST = new THREE.Color(0x8f989e);
+const CLOUD_SUN = new THREE.Color();
+const FLASH_COLOUR = new THREE.Color(0.8, 0.85, 1.0);
+/** The lamps the water reflects (lamps.ts nearest), reused each frame. */
+const LAMPS = new Float32Array(64);
+const WHITE = new THREE.Color(1, 1, 1);
+const luminance = (c: ArrayLike<number>) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+const smooth01 = (x: number) => {
+  const t = Math.min(1, Math.max(0, x));
+  return t * t * (3 - 2 * t);
+};
+/**
+ * The sun's colour from the air's transmittance towards it: normalised to unit luminance and a fifth of the way back
+ * to white (three wavelengths stand for each colour's band, which overstates the reddening a little; E).
+ */
+function sunColour(T: ArrayLike<number>, out: THREE.Color): THREE.Color {
+  const l = luminance(T);
+  if (!(l > 1e-7)) return out.setRGB(1.5, 0.8, 0.45);
+  return out.setRGB(T[0]! / l, T[1]! / l, T[2]! / l).lerp(WHITE, 0.2);
+}
+/** The colour of the sky's light on a level surface (linear, per unit of the sun's), at the reference noon (E: atmosphere.ts). */
+const SKY_IRR_NOON_RGB = [0.096, 0.113, 0.16];
+/** How the sky's light differs in colour from a clear noon's, half way (1 = as at noon). */
+function skyTint(irr: ArrayLike<number>): [number, number, number] {
+  const l = luminance(irr);
+  const l0 = luminance(SKY_IRR_NOON_RGB);
+  if (!(l > 1e-7)) return [1, 1, 1];
+  const t = [0, 1, 2].map((c) => (irr[c]! / l) / (SKY_IRR_NOON_RGB[c]! / l0));
+  const m = luminance(t);
+  return [0.5 + (0.5 * t[0]!) / m, 0.5 + (0.5 * t[1]!) / m, 0.5 + (0.5 * t[2]!) / m];
+}
 const NIGHT = new THREE.Color(0x0b1016);
 
 /** How far a sheet lets its sail out (0 hard in … 1 fully eased), from the angle it allows (rad). */
@@ -251,12 +300,27 @@ export class SceneView {
     return this.sun.quality;
   }
   private readonly hemi: THREE.HemisphereLight;
-  private readonly skyMesh: Sky;
+  private readonly skyMesh: PhysicalSky;
+  private readonly skyInput = { sunDir: new THREE.Vector3(), visibilityM: 40000, cameraHeightM: 20 };
+  private readonly sunT = new Float64Array(3);
+  private readonly cloudT = new Float64Array(3);
   private readonly pmrem: THREE.PMREMGenerator;
   private envMap?: THREE.Texture;
   private readonly sunDir = sunVector(SUN_ELEVATION, SUN_AZIMUTH);
   private readonly clouds = new CloudDome();
+  /** Volumetric clouds (Ultra and Cinematic: volumetricClouds.ts), made when the settings ask for them; the cover now. */
+  private volumetric?: VolumetricClouds;
+  private cloudCover = 0;
   private readonly rain = new Rain();
+  /** Thunderstorms' lightning (lightning.ts); the strikes not yet taken for their thunder. */
+  private readonly lightning = new Lightning();
+  private readonly strikes: Strike[] = [];
+  /** The hemisphere light as the weather sets it (a flash adds to it for a moment). */
+  private readonly hemiBase = { intensity: 0.6, color: new THREE.Color(0xcfe3f5) };
+  /** The rain's wetness on the surfaces (materialFx.ts), as of run time wetAt; and the run time of the last frame. */
+  private wetness = 0;
+  private wetAt = NaN;
+  private clock = 0;
   /** The scene mirrored in calm water (reflection.ts), as the graphics settings ask. */
   private readonly reflection = new PlanarReflection();
   /** Finishing effects (post.ts), built when first switched on. */
@@ -272,10 +336,11 @@ export class SceneView {
   private baseFogDensity = FOG_DENSITY;
   private weather?: SceneWeather;
   private envFor = { el: NaN, cloud: NaN };
+  private skyFor = { el: NaN, vis: NaN };
   /** The sky's colour at the horizon (as displayed, sRGB 0 … 1) at 16 compass bearings, read from its map. */
   private horizon: Float32Array | null = null;
   /** How the haze's colour is made from the horizon's: shares of overcast grey and of night (set with the weather). */
-  private fogMix = { overcast: 0, night: 0 };
+  private fogMix = { overcast: 0, night: 0, gloom: 1 };
   private sunIntensity = 2.2;
   private sunCheck = { t: -Infinity, lit: 1, eased: 1, last: 0 };
   private waterLevel = 0;
@@ -382,29 +447,16 @@ export class SceneView {
 
     // Sky and lighting (setWeather moves the sun and changes them with the weather)
     const sunDir = this.sunDir;
-    const sky = new Sky();
-    sky.scale.setScalar(20000);
-    const u = sky.material.uniforms;
-    u['turbidity']!.value = 4;
-    u['rayleigh']!.value = 1.2;
-    u['mieCoefficient']!.value = 0.004;
-    u['mieDirectionalG']!.value = 0.8;
-    u['sunPosition']!.value.copy(sunDir);
-    // The sky's brightness before tone mapping: three.js's sky model is bright enough that the lower sky reads
-    // white; scaled down, it keeps its blue (the image lighting is compensated in applyWeather; E).
-    u['uSkyGain'] = { value: SKY_GAIN };
-    sky.material.onBeforeCompile = (shader) => {
-      shader.uniforms.uSkyGain = u['uSkyGain']!;
-      shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', 'uniform float uSkyGain;\nvoid main() {')
-        .replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb *= uSkyGain;\n#include <tonemapping_fragment>');
-    };
-    this.scene.add(sky);
+    // The physically based sky (physicalSky.ts): its first table is made now, for the default sun and a clear day.
+    const sky = new PhysicalSky(SKY_E);
+    this.skyInput.sunDir.copy(sunDir);
+    sky.set(this.skyInput, true);
+    this.scene.add(sky.mesh);
     this.skyMesh = sky;
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.rebuildEnvironment();
     this.scene.fog = new THREE.FogExp2(FOG.clone(), FOG_DENSITY);
-    this.scene.add(this.clouds.mesh, this.rain.lines);
+    this.scene.add(this.clouds.mesh, this.rain.lines, this.lightning.group);
 
     this.hemi = new THREE.HemisphereLight(0xcfe3f5, 0x31505a, 0.6);
     this.scene.add(this.hemi);
@@ -502,6 +554,8 @@ export class SceneView {
   /** New conditions: the sea's field is filled afresh at the next frame (not after its next refresh). */
   resetSea(): void {
     this.water.resetField();
+    // New conditions: the surfaces as wet as the weather leaves them, not drying or wetting from the last run's.
+    this.wetAt = NaN;
   }
 
   setDart(dart: DartScene | undefined, depthAt?: (n: number, e: number) => number): void {
@@ -533,15 +587,24 @@ export class SceneView {
 
   private rebuildEnvironment(): void {
     const skyScene = new THREE.Scene();
-    skyScene.add(this.skyMesh.clone());
+    skyScene.add(this.skyMesh.mesh.clone());
+    // The clouds too, so an overcast sky is reflected grey and fair-weather cumulus shows in the water (the dome
+    // scaled inside the map's far plane; its shader reads only the direction).
+    if (this.clouds.wanted) {
+      const c = this.clouds.mesh.clone();
+      c.visible = true;
+      c.position.set(0, 0, 0);
+      c.scale.setScalar(0.01);
+      skyScene.add(c);
+    }
     // The sky's light without the sun's disc: the sun is the directional light. With the disc in it, the image
     // lighting counted the sun a second time, many times over, and washed every colour out to pastel.
-    const disc = this.skyMesh.material.uniforms['showSunDisc'];
-    const shown = disc?.value;
-    if (disc) disc.value = 0;
+    this.skyMesh.showSun = false;
+    this.skyMesh.setBalance(...ENV_BALANCE);
     const old = this.envMap;
     this.envMap = this.pmrem.fromScene(skyScene, 0.02).texture;
-    if (disc) disc.value = shown;
+    this.skyMesh.showSun = true;
+    this.skyMesh.setBalance(1, 1, 1);
     this.scene.environment = this.materialFix === 'no-reflections' ? null : this.envMap;
     // The water reflects the same sky (so a golden or grey sky shows in it); set before the old map goes.
     this.water?.setEnv(this.envMap);
@@ -559,6 +622,30 @@ export class SceneView {
 
   private horizonGen = 0;
 
+  /**
+   * A thunderstorm's lightning (lightning.ts): the strikes now, their flash on the clouds, the light and the water,
+   * and their thunder queued for the sound (takeStrikes).
+   */
+  private applyLightning(time: number): void {
+    const sky = this.weather?.sky;
+    const rate = sky?.lightningPerMin ?? 0;
+    if (!rate && !this.lightning.level) return;
+    const fresh = this.lightning.update(time, rate, this.camera, sky?.visibilityM ?? 20000, this.reducedMotion);
+    for (const s of fresh) if (this.strikes.length < 8) this.strikes.push(s);
+    const f = this.lightning.level;
+    this.clouds.setFlash(this.lightning.direction, f);
+    this.volumetric?.setFlash(this.lightning.direction, f);
+    this.water.setFlash(0.5 * f);
+    // The scene lit by the flash: the hemisphere light (always present, so no shader is rebuilt) for a moment.
+    this.hemi.intensity = this.hemiBase.intensity + 1.6 * f;
+    this.hemi.color.copy(this.hemiBase.color).lerp(FLASH_COLOUR, Math.min(1, 2 * f));
+  }
+
+  /** The lightning strikes since the last call, for their thunder (lightning.ts thunderDelay). */
+  takeStrikes(): Strike[] {
+    return this.strikes.splice(0);
+  }
+
   private applyWeather(): void {
     const fog = this.scene.fog as THREE.FogExp2;
     const w = this.weather;
@@ -572,46 +659,101 @@ export class SceneView {
     const day = daylight(w.sunElevationDeg);
     this.dart?.setDaylight(day);
     sunVector(w.sunElevationDeg * DEG, w.sunAzimuthDeg * DEG, this.sunDir);
-    const u = this.skyMesh.material.uniforms;
-    u['sunPosition']!.value.copy(this.sunDir);
-    // Haze thickens the sky's scattering; cloud is drawn by the dome.
-    // A clear day's sky is a deeper blue overhead than the old hazy setting gave (graphics round; E).
-    u['turbidity']!.value = 2.2 + 6 * Math.min(1, 6000 / Math.max(visibilityM, 500)) + 4 * cloud;
-    u['rayleigh']!.value = 1.7 - 0.9 * cloud;
-    // Direct sun: dimmed by cloud (low cloud most), warmer near the horizon; diffuse sky light grows under cloud.
-    const sunVis = day * (1 - 0.75 * cloud - 0.2 * lowCloud) * Math.min(1, Math.max(0, w.sunElevationDeg / 4));
-    const warm = Math.min(1, Math.max(0, (12 - w.sunElevationDeg) / 12));
-    this.sunIntensity = 3.5 * Math.max(0, sunVis);
-    this.sun.set(this.sunDir, this.sunIntensity, SUN_COLOUR.setRGB(1, 0.95 - 0.25 * warm, 0.88 - 0.45 * warm));
+    // The sky (physicalSky.ts): the sun, the haze (from the visibility) and the camera's height. A large change (a new
+    // scenario, a jump in the time) is made at once; the sun's slow movement over the next frames.
+    const jump = !(Math.abs(w.sunElevationDeg - this.skyFor.el) < 5) || !(Math.abs(Math.log(visibilityM / this.skyFor.vis)) < 0.7);
+    this.skyInput.sunDir.copy(this.sunDir);
+    this.skyInput.visibilityM = visibilityM;
+    this.skyInput.cameraHeightM = this.camera.position.y;
+    this.skyMesh.set(this.skyInput, jump);
+    if (jump) this.skyFor = { el: w.sunElevationDeg, vis: visibilityM };
+    // Direct sun: the air's transmittance towards it from the camera (reddened and dimmed near the horizon, nothing
+    // once it has set), relative to a clear noon's, then dimmed by cloud (low cloud most).
+    const T = this.skyMesh.sunTransmittance(Math.max(0.001, this.camera.position.y / 1000), this.sunT);
+    const lum = luminance(T);
+    const clearSun = lum / SUN_T_NOON;
+    const sunVis = clearSun * Math.max(0, 1 - 0.75 * cloud - 0.2 * lowCloud);
+    sunColour(T, SUN_COLOUR);
+    this.sunIntensity = 3.5 * sunVis;
+    this.sun.set(this.sunDir, this.sunIntensity, SUN_COLOUR);
+    // The sun's disc on the dome: in its colour, dimmer and redder as it sets (a bright disc is white once tone-mapped;
+    // a low sun is still far brighter than the sky round it, hence the compressed scale).
+    const disc = 40 * Math.min(1, Math.pow(clearSun, 0.4)) * Math.max(0, 1 - 0.9 * cloud);
+    this.skyMesh.setSunDisc(SUN_COLOUR.r * disc, SUN_COLOUR.g * disc, SUN_COLOUR.b * disc);
+    // Night: the night air's glow and the stars, from the end of civil twilight.
+    this.skyMesh.setNight(1 - smooth01((w.sunElevationDeg + 10) / 6), 1 - cloud);
+    // The sky's light on a level surface, as a share of a clear noon's: it fades through the dusk, and is bluer then.
+    const irr = this.skyMesh.irradiance;
+    const skyLight = luminance(irr) / SKY_IRR_NOON;
     // The sky's light comes partly from the environment map (reflections, a little fill) and partly from the
     // hemisphere light, nearly neutral above and olive below (light thrown back by the woods and fields).
     // Matched by eye to the owner's photographs of the harbour (photo round): with the blue sky dome as most
-    // of the fill, white render read blue-grey and slate read navy; in the photographs whites are neutral.
-    this.hemi.intensity = (0.03 + 0.35 * day) * (1 + 0.6 * cloud);
-    this.hemi.color.setRGB(0.97 - 0.3 * cloud, 0.96 - 0.3 * cloud, 0.93 - 0.26 * cloud);
+    // of the fill, white render read blue-grey and slate read navy; in the photographs whites are neutral. The
+    // physical sky tints it only by how far its colour has moved from noon's (bluer at dusk), half way.
+    // Under a thunderstorm's towering cloud the day is darker still (about half an overcast's light, E).
+    const storm = Math.min(1, (w.sky.lightningPerMin ?? 0) / 4);
+    const gloom = 1 - 0.5 * storm;
+    this.hemi.intensity = (0.03 + 0.35 * Math.min(1.2, skyLight)) * (1 + 0.6 * cloud) * gloom;
+    const tint = skyTint(irr);
+    this.hemi.color.setRGB((0.97 - 0.3 * cloud) * tint[0], (0.96 - 0.3 * cloud) * tint[1], (0.93 - 0.26 * cloud) * tint[2]);
     this.hemi.groundColor.setRGB(0.3, 0.29, 0.2);
-    // The sky's share through the environment map: on a clear day about a tenth of the sun's on open ground.
-    this.scene.environmentIntensity = ((0.02 + 0.18 * day) * (1 - 0.3 * cloud) + 0.12 * cloud * day) / SKY_GAIN;
+    this.hemiBase.intensity = this.hemi.intensity;
+    this.hemiBase.color.copy(this.hemi.color);
+    // The sky's share through the environment map: on a clear day about a tenth of the sun's on open ground. The map
+    // is the sky itself, so it darkens through the dusk of its own accord.
+    this.scene.environmentIntensity = (ENV_GAIN * (0.2 * (1 - 0.3 * cloud) + 0.12 * cloud) * gloom) / SKY_GAIN;
     // Fog: the visibility (σ = 3.912 / V; exp² fog reaches 98% at V when d = 1.978 / V), never thinner than
     // the scene's own haze; grey under cloud, dark at night.
     const density = Math.max(this.baseFogDensity, 1.978 / Math.max(visibilityM, 50));
     fog.density = density;
-    this.fogMix = { overcast: Math.min(1, cloud * 0.9 + (visibilityM < 3000 ? 0.3 : 0)), night: 1 - (0.03 + 0.97 * day) };
+    this.fogMix = { overcast: Math.min(1, cloud * 0.9 + (visibilityM < 3000 ? 0.3 : 0)), night: 1 - (0.03 + 0.97 * day), gloom };
     this.updateFogColour();
-    this.water.setSky({ sunDir: this.sunDir, fogColor: fog.color, fogDensity: density, cloud, day, glint: Math.max(0, sunVis), sunColor: SUN_COLOUR });
+    this.water.setSky({ sunDir: this.sunDir, fogColor: fog.color, fogDensity: density, cloud, day, glint: Math.max(0, sunVis), sunColor: SUN_COLOUR, gloom });
     const light = this.water.light;
     this.wake.setLight(light);
     this.hullFoam.setLight(light);
     this.spray.setLight(light);
     this.spindrift.setLight(light);
     this.fleet.setLight(light);
-    this.clouds.set(cloud, lowCloud, day, this.sunDir, fog.color, Math.min(1, Math.max(0, (6000 - visibilityM) / 5000)), SUN_COLOUR, warm);
     this.rain.setRate(rainMmH);
+    // Wet surfaces: through in a couple of minutes of rain, dry over half an hour; a new run (or a seek) starts as
+    // the weather has left them.
+    const wdt = this.clock - this.wetAt;
+    this.wetness = wetnessAfter(wdt >= 0 && wdt < 120 ? this.wetness : 0, rainMmH, visibilityM, wdt >= 0 && wdt < 120 ? wdt : Infinity);
+    this.wetAt = this.clock;
+    WET.uWet.value = this.wetness;
     this.water.setRain(rainMmH);
-    this.renderer.toneMappingExposure = 0.9 * (0.75 + 0.25 * day);
-    // The environment (reflections, image lighting) follows the sky; rebuilding it costs a few ms, so only
-    // when the sun has moved or the cloud changed noticeably.
-    if (!(Math.abs(w.sunElevationDeg - this.envFor.el) < 3) || !(Math.abs(cloud - this.envFor.cloud) < 0.15)) {
+    // Exposure: darker at night; through the dusk the picture brightens as the light fades (as a camera's or the
+    // eye's would, in part), from the clear sky's light so cloud keeps its own tuned look (E). While the sun is up the
+    // picture keeps the day's exposure, so a low sun stays bright and gold against the land it leaves in shadow (the
+    // golden hour); the brightening comes in as it sets (from 6° up to 2° down, E).
+    const level = 0.85 * clearSun * Math.max(0, this.sunDir.y) / Math.sin(38 * DEG) + 0.15 * skyLight;
+    const adapt = Math.min(6, Math.max(1, Math.pow(1 / Math.max(level, 1e-4), 0.5)));
+    const dusk = smooth01((w.sunElevationDeg + 10) / 6) * smooth01((6 - w.sunElevationDeg) / 8);
+    this.renderer.toneMappingExposure = 0.9 * (0.75 + 0.25 * day) * (1 + (adapt - 1) * dusk);
+    // The clouds: lit by the sun at their own height (still lit for a while after it has set at the sea, and
+    // coloured by the longer path through the air) and by the sky.
+    const Tc = this.skyMesh.sunTransmittance(CLOUD_KM, this.cloudT);
+    const cloudColour = sunColour(Tc, CLOUD_SUN);
+    const cloudWarm = Math.min(1, Math.max(0, (Tc[0]! - Tc[2]!) / Math.max(Tc[0]!, 1e-9) - 0.25) / 0.6);
+    // The dome is drawn as displayed (not tone-mapped), so it takes the dusk's exposure here.
+    const cloudLight = Math.min(1, Math.sqrt(0.8 * luminance(Tc) / SUN_T_NOON + 0.2 * skyLight) * (1 + (adapt - 1) * dusk)) * (1 - 0.55 * storm);
+    this.clouds.set(cloud, lowCloud, Math.max(cloudLight, 0.04 * day), this.sunDir, fog.color, Math.min(1, Math.max(0, (6000 - visibilityM) / 5000)), cloudColour, cloudWarm);
+    this.cloudCover = cloud;
+    this.volumetric?.set({
+      cover: cloud,
+      low: lowCloud,
+      storm,
+      sunDir: this.sunDir,
+      sunTransmittance: Tc,
+      skyIrradiance: this.skyMesh.irradiance,
+      gain: SKY_E,
+      hazePerKm: mieExtinction(visibilityM),
+      night: 1 - day,
+    });
+    // The environment (reflections, image lighting) follows the sky: rebuilt when a new sky has been drawn (the
+    // frame loop) or the cloud has changed noticeably; it costs a few ms.
+    if (jump || !(Math.abs(cloud - this.envFor.cloud) < 0.15)) {
       this.rebuildEnvironment();
       this.envFor = { el: w.sunElevationDeg, cloud };
     }
@@ -648,7 +790,10 @@ export class SceneView {
       }
       fog.color.setRGB(r / wsum, g / wsum, b / wsum, THREE.SRGBColorSpace);
     } else fog.color.copy(FOG);
-    fog.color.lerp(FOG_OVERCAST, this.fogMix.overcast).lerp(NIGHT, this.fogMix.night);
+    fog.color.lerp(FOG_OVERCAST, this.fogMix.overcast).lerp(NIGHT, this.fogMix.night).multiplyScalar(this.fogMix.gloom);
+    // Puddles mirror the sky low over the far side, about the haze's colour (materialFx.ts; the fog is laid on after
+    // the tone mapping, so lifted to stand before it, E).
+    WET.uWetSky.value.copy(fog.color).multiplyScalar(0.75);
     this.water.setFogColour(fog.color);
     this.clouds.setFogColour(fog.color);
   }
@@ -887,6 +1032,15 @@ export class SceneView {
     this.spindrift.enabled = g.spray;
     this.fleet.foamOn = g.hullFoam;
     this.applyWakeMap(g.wakeMap ?? 'off');
+    if (g.clouds === 'volumetric' && !this.volumetric) {
+      this.volumetric = new VolumetricClouds();
+      this.scene.add(this.volumetric.composite);
+    } else if (g.clouds !== 'volumetric' && this.volumetric) {
+      this.scene.remove(this.volumetric.composite);
+      this.volumetric.dispose();
+      this.volumetric = undefined;
+      this.clouds.suppress(false);
+    }
     this.waterHigh = g.water === 'high';
     this.applyStreamMap();
     this.applyWeather();
@@ -993,6 +1147,8 @@ export class SceneView {
    */
   async warmUp(): Promise<void> {
     if (!this.parallelCompile) return;
+    // With the wetness already in (it changes the shaders, which would otherwise compile twice).
+    prepareWetness(this.scene);
     const r = this.renderer as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> };
     if (typeof r.compileAsync === 'function') await r.compileAsync(this.scene, this.camera);
   }
@@ -1128,19 +1284,30 @@ export class SceneView {
     this.updateSunThrough(time);
     if (this.materialFix === 'simple-materials') this.simplifyMaterials(this.scene);
     this.sun.update(this.boatRoot.position);
+    // Every lit material takes the rain's wetness (new ones as they appear, before any pass first draws them).
+    prepareWetness(this.scene);
     this.water.update(time, this.camera, this.renderer.getDrawingBufferSize(this.bufferSize).y);
     // Clouds and rain drift with the wind (Three.js xz direction the air moves to).
     const windTo = curr.twdGround + Math.PI;
     const wx = Math.sin(windTo) * curr.twsGround;
     const wz = -Math.cos(windTo) * curr.twsGround;
     this.clouds.update(this.camera, frameDt, wx, wz);
+    this.volumetric?.update(this.renderer, this.camera, frameDt, wx, wz, this.cloudCover);
     this.rain.update(this.camera, frameDt, wx, wz);
+    this.clock = time;
+    this.applyLightning(time);
+    // The sky: a few rows of a new table a frame (the sun has moved, the camera has climbed); the reflections follow.
+    this.skyInput.cameraHeightM = this.camera.position.y;
+    this.skyMesh.set(this.skyInput);
+    if (this.skyMesh.update()) this.rebuildEnvironment();
     if (this.dart && env?.dart) {
       // The waves' run-up near the camera (the water's swash, src/render/water.ts): the beach stays wet to its top.
       const runUp = env.waves?.field ? 0.4 * this.water.seaAt(this.camera.position.x, this.camera.position.z).hs : 0;
       this.dart.update({ ...env.dart, windAt: env.dart.windAt ?? env.windAt, camera: this.camera, time, runUp });
       this.water.setWaterLevel(env.dart.waterLevel);
       this.waterLevel = env.dart.waterLevel;
+      // The waterfront lamps nearest the camera, streaked across the water at night (lamps.ts).
+      this.water.setLamps(LAMPS, this.dart.lampsNear(this.camera.position.x, this.camera.position.z, env.dart.waterLevel, LAMPS));
     }
     if (this.course && env?.course) {
       this.course.setWind(curr.twdGround, env.windAt, curr.twsGround);
@@ -1224,13 +1391,18 @@ export class SceneView {
 
   /** The scene mirrored in calm water (reflection.ts), when the settings and the wind allow it. */
   private drawReflection(): void {
+    // The reflections keep the cloud layer (the volumetric clouds are marched for the main view's rays only).
+    this.clouds.suppress(false);
     const drawn = this.water.reflectionWanted && this.reflection.render(this.renderer, this.scene, this.camera, this.reflectionHidden(), (this.scene.fog as THREE.FogExp2 | null)?.color ?? FOG);
     this.water.reflectionDrawn(drawn);
+    this.clouds.suppress(!!this.volumetric?.composite.visible);
   }
 
   /** What only the main view draws: the water itself and what lies on or over it, and the rain. */
   private reflectionHidden(): THREE.Object3D[] {
-    return [this.water.mesh, this.water.farMesh, this.wake.mesh, this.hullFoam.mesh, this.spray.points, this.spindrift.points, this.rain.lines];
+    const out: THREE.Object3D[] = [this.water.mesh, this.water.farMesh, this.wake.mesh, this.hullFoam.mesh, this.spray.points, this.spindrift.points, this.rain.lines];
+    if (this.volumetric) out.push(this.volumetric.composite);
+    return out;
   }
 
   /** Where the sound is heard (the camera, src/render/audio.ts): its position and which way it looks and is up. */
@@ -1588,6 +1760,7 @@ export class SceneView {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.controls.dispose();
     this.reflection.dispose();
+    this.volumetric?.dispose();
     this.post?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

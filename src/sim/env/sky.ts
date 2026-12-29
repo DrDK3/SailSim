@@ -16,9 +16,11 @@ export interface SkyState {
   visibilityM: number;
   /** Rain rate (mm/h): 0.5 light, 4 moderate, > 8 heavy. */
   rainMmH: number;
+  /** A thunderstorm's lightning: strikes a minute within about 12 km (visual and sound only; absent: none). */
+  lightningPerMin?: number;
 }
 
-export type SkyPreset = 'clear' | 'fair' | 'hazy' | 'overcast' | 'mist' | 'fog' | 'rain' | 'heavy-rain';
+export type SkyPreset = 'clear' | 'fair' | 'hazy' | 'overcast' | 'mist' | 'fog' | 'rain' | 'heavy-rain' | 'thunderstorm';
 
 /** Preset skies (E: chosen to look like their names, not from observations). */
 export const SKY_PRESETS: Record<SkyPreset, SkyState & { label: string }> = {
@@ -30,6 +32,7 @@ export const SKY_PRESETS: Record<SkyPreset, SkyState & { label: string }> = {
   fog: { label: 'Fog (300 m)', cloud: 1, lowCloud: 1, visibilityM: 300, rainMmH: 0 },
   rain: { label: 'Rain', cloud: 1, lowCloud: 0.9, visibilityM: 8000, rainMmH: 2.5 },
   'heavy-rain': { label: 'Heavy rain', cloud: 1, lowCloud: 1, visibilityM: 2500, rainMmH: 10 },
+  thunderstorm: { label: 'Thunderstorm', cloud: 1, lowCloud: 1, visibilityM: 3500, rainMmH: 8, lightningPerMin: 4 },
 };
 
 export interface SkySource {
@@ -42,7 +45,7 @@ export interface SkySource {
 
 export function presetSky(preset: SkyPreset): SkySource {
   const p = SKY_PRESETS[preset];
-  const state: SkyState = { cloud: p.cloud, lowCloud: p.lowCloud, visibilityM: p.visibilityM, rainMmH: p.rainMmH };
+  const state: SkyState = { cloud: p.cloud, lowCloud: p.lowCloud, visibilityM: p.visibilityM, rainMmH: p.rainMmH, ...(p.lightningPerMin ? { lightningPerMin: p.lightningPerMin } : {}) };
   return { label: `Sky: ${p.label} (preset)`, kind: 'preset', notes: ['Scenario setting, not observed.'], at: () => state };
 }
 

@@ -23,6 +23,7 @@ uniform vec3 uFogColor;
 uniform float uFogMix;
 uniform vec3 uSunColor;
 uniform float uWarm;
+uniform vec4 uFlash;
 varying vec3 vDir;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -63,6 +64,11 @@ void main() {
   // In mist and fog the sky is the fog: blend to its colour and close the gaps.
   col = mix(col, uFogColor, uFogMix);
   alpha = max(alpha, uFogMix);
+  // Lightning lights the cloud from within, most round the strike (lightning.ts).
+  if (uFlash.w > 0.0) {
+    float near = pow(max(dot(d, uFlash.xyz), 0.0), 8.0);
+    col += vec3(0.78, 0.82, 1.0) * uFlash.w * (0.18 + 1.6 * near) * (0.6 + 0.4 * n);
+  }
   gl_FragColor = vec4(col, alpha);
   #include <colorspace_fragment>
 }
@@ -72,6 +78,9 @@ export class CloudDome {
   readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
   private drift = new THREE.Vector2();
+  /** Whether the weather calls for the layer (it may be held back from the main view: `suppress`). */
+  wanted = false;
+  private suppressed = false;
 
   constructor() {
     this.material = new THREE.ShaderMaterial({
@@ -87,6 +96,7 @@ export class CloudDome {
         uFogMix: { value: 0 },
         uSunColor: { value: new THREE.Color(1, 1, 1) },
         uWarm: { value: 0 },
+        uFlash: { value: new THREE.Vector4(0, 1, 0, 0) },
       },
       transparent: true,
       depthWrite: false,
@@ -110,7 +120,19 @@ export class CloudDome {
     (u.uSunDir!.value as THREE.Vector3).copy(sunDir);
     (u.uFogColor!.value as THREE.Color).copy(fogColor);
     u.uFogMix!.value = fogMix;
-    this.mesh.visible = cover > 0.02 || fogMix > 0;
+    this.wanted = cover > 0.02 || fogMix > 0;
+    this.mesh.visible = this.wanted && !this.suppressed;
+  }
+
+  /** Hold the layer back (volumetric clouds are drawn instead: volumetricClouds.ts), or let it show again. */
+  suppress(on: boolean): void {
+    this.suppressed = on;
+    this.mesh.visible = this.wanted && !on;
+  }
+
+  /** A lightning flash: its direction (unit) and level (0 … 1). */
+  setFlash(dir: THREE.Vector3, level: number): void {
+    (this.material.uniforms.uFlash!.value as THREE.Vector4).set(dir.x, dir.y, dir.z, level);
   }
 
   setFogColour(c: THREE.Color): void {

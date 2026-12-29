@@ -129,6 +129,9 @@ export function SettingsPanel({ ctl, ui, onClose }: { ctl: SimController; ui: Ui
                 <input type="checkbox" checked={g.bloom} onChange={(e) => setG({ bloom: e.target.checked })} data-testid="gfx-bloom" /> Bloom: the brightest light glows (the sun on the water, lamps at night; costs more)
               </label>
               <label className="check">
+                <input type="checkbox" checked={g.clouds === 'volumetric'} onChange={(e) => setG({ clouds: e.target.checked ? 'volumetric' : 'layer' })} data-testid="gfx-clouds" /> Volumetric clouds: clouds with depth, lit through by the sun (costs more)
+              </label>
+              <label className="check">
                 <input type="checkbox" checked={g.spray} onChange={(e) => setG({ spray: e.target.checked })} /> Spray from the bow
               </label>
               <label className="check">

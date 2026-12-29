@@ -55,19 +55,23 @@ describe('graphics presets', () => {
       expect(rank[hi.reflections]!, up[i]).toBeGreaterThanOrEqual(rank[lo.reflections]!);
       expect(rank[hi.wakeMap]!, up[i]).toBeGreaterThanOrEqual(rank[lo.wakeMap]!);
       expect(+hi.bloom, up[i]).toBeGreaterThanOrEqual(+lo.bloom);
+      expect(+(hi.clouds === 'volumetric'), up[i]).toBeGreaterThanOrEqual(+(lo.clouds === 'volumetric'));
     }
+    // Volumetric clouds on Ultra and Cinematic (graphics tranche 3); the cloud layer below.
+    expect(PRESET_ORDER.filter((p) => PRESETS[p].clouds === 'volumetric')).toEqual(['cinematic', 'ultra']);
     // The wake map is off only on Low; bloom on Cinematic only; full-resolution reflections on Cinematic only.
     expect(PRESET_ORDER.filter((p) => PRESETS[p].wakeMap === 'off')).toEqual(['performance']);
     expect(PRESET_ORDER.filter((p) => PRESETS[p].bloom)).toEqual(['cinematic']);
     expect(REFLECTION_SCALE.full).toBe(1);
   });
 
-  it('settings saved before the wake map and bloom take them from their preset', () => {
+  it('settings saved before the wake map, bloom and the clouds take them from their preset', () => {
     const old = { preset: 'ultra', resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'high', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, cameraMotion: 0.5 };
     localStorage.setItem('squib.graphics.v1', JSON.stringify(old));
     const g = loadGraphics('NVIDIA GeForce RTX 3060');
     expect(g.wakeMap).toBe('fine');
     expect(g.bloom).toBe(false);
+    expect(g.clouds).toBe('volumetric');
     expect(g.preset).toBe('ultra');
   });
 

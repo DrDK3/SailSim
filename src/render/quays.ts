@@ -68,6 +68,8 @@ export function quayMesh(walls: readonly QuayWall[]): THREE.Mesh {
   g.computeBoundingSphere();
   const tex = stoneTex();
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex ?? null, color: tex ? 0xb5aea4 : 0x6c6258, vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }));
+  // Rain stands in puddles on the quaysides (materialFx.ts addWetness).
+  (m.material as THREE.MeshStandardMaterial).userData.puddles = true;
   m.name = 'quay-walls';
   m.castShadow = m.receiveShadow = true;
   return m;

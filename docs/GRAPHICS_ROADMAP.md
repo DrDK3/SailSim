@@ -5,7 +5,7 @@ premium independent racing game", with water the most important element. The bri
 features), regional water character, environment graphics, eleven named landmarks, living scenery, and five graphics
 presets. That is several months of work. This document records:
 
-- what the first two tranches (branch `water-fidelity`) do;
+- what the first three tranches (branch `water-fidelity`) do;
 - the technique choices and why;
 - the programme for the rest;
 - what needs the owner.
@@ -122,7 +122,7 @@ Where the water is shallow enough, the bed shows through it:
 
 - **Refraction:** the line of sight bends at the surface (Snell's law, by the per-pixel normal) and is followed down to
   the bed. The bed's height is the depth grid the physics uses, so no extra drawing pass is needed and nothing is
-  copied from the screen (§3).
+  copied from the screen (§4).
 - **Depth colour and transparency:** the bed's light is absorbed along the path down and back. River water is
   browner and murkier than the bay's (E); the change runs from north −760 to −1150 m, about the harbour mouth (E).
 - **The bed itself:** mud with weed and shingle in the river; sand with ripples and shingle in the bay.
@@ -245,7 +245,181 @@ the shader. Each cost is the time over the same view without that part (same cav
 - **Screenshots:** every view at each preset, and the stream on a spring ebb (`stream-*.jpg`), are in
   `docs/graphics/tranche2-2026-12-29/`.
 
-## 3. Technique choices
+## 3. Tranche 3: light and air
+
+### 3.1 A physically based sky
+
+The gradient sky is replaced by one worked out from the atmosphere, after Hillaire (2020) (`atmosphere.ts`,
+`physicalSky.ts`):
+
+- **Tables:**
+  - the transmittance (256 × 64) and the light scattered many times (32 × 32) are computed on the CPU at start-up, a
+    few rows a frame (about 0.12 s in all here);
+  - a sky-view table (96 × 64, about 0.03 s) is made for the sun's height and the camera's, again when the sun has
+    moved a quarter of a degree, the camera has climbed into another band or the haze has changed.
+- **The air:** Rayleigh scattering, ozone (the blue of the twilight overhead) and aerosols.
+- **Haze from the visibility:** the extinction is taken from the visibility (Koschmieder) in two layers:
+  - a clear day's aerosols, thinning with height (1.2 km scale height);
+  - any haze beyond that, in a shallow marine layer (0.5 km, E).
+
+  So a hazy day whitens the sky and dims and reddens the low sun without hiding it.
+- **The scene's light follows the sky:**
+  - the sun's colour and strength come from the air's transmittance towards it, at the camera's height;
+  - the fill (the hemisphere light and the environment map) comes from the sky's own irradiance;
+  - the clouds take the sun as it reaches them, 1.5 km up, so they stay lit gold for a while after it has set at the
+    sea.
+- **Sunrise and sunset:**
+  - a warm, low sun and the glow after sunset;
+  - the earth's shadow in the tables: the clouds and the air above stay lit after the sea is in shadow;
+  - twilight until the sun is about 10° down, then the night sky (a faint airglow and stars).
+
+  The old sky was black 13 minutes after sunset.
+- **Exposure:** it adapts through the dusk (up to six times, E), as the eye does, so the twilight reads. It comes in
+  as the sun sets (from 6° up to 2° down, E): in the golden hour the picture keeps the day's exposure, so a low sun
+  stays bright against the land it leaves in shadow.
+
+### 3.2 Volumetric clouds (Ultra and Cinematic)
+
+`volumetricClouds.ts`, after Schneider (2015) and Hillaire (2016):
+
+- **The march:** each pixel's ray is followed through a layer of cloud round the curved earth, at a quarter of the
+  screen's resolution (half its width and half its height), in 40 steps. Each frame starts the steps at a fresh
+  offset and is blended with the frames before (reprojected by the camera's turn), so 40 steps look like several
+  hundred.
+- **The density** comes from tiling Perlin–Worley and Worley noise (a 64³ texture, made on the CPU a few rows a frame
+  over the first few seconds; the painted cloud layer shows until it is ready).
+  - It is shaped by the cover: from scattered cumulus to a closed deck.
+  - It is shaped by the kind of cloud: low stratus is lower and flatter.
+  - A thunderstorm's cloud towers higher, so its base is darker (E).
+- **The light:**
+  - the sun as it reaches the layer through the atmosphere (§3.1), marched five steps towards the sun;
+  - the light scattered many times inside the cloud, approximated in three octaves (Wrenninge 2013);
+  - the sky's light from above and the sea's from below.
+
+  So the clouds go gold and red at sunset and grey in the earth's shadow. A lightning flash lights them from within.
+- **Over the sky only:** the clouds are laid over the sky where nothing nearer was drawn, faded by the haze between.
+- **Limits:**
+  - The planar reflections and the environment map keep the painted cloud layer, so in a calm the clouds reflected
+    in the water are not the ones overhead.
+  - No cloud shadows on the land or the water.
+
+The other presets keep the painted cloud layer. Settings → Graphics has a **Volumetric clouds** switch.
+
+### 3.3 Thunderstorms
+
+A new sky, **Thunderstorm** (4 strikes a minute, E), in the scenario's sky list (not drawn for random weather).
+`lightning.ts`:
+
+- **Strikes:** drawn from a hash of the run's clock (at most one in each two seconds), so a replay sees and hears the
+  same storm. They are 1.2–12 km away, spread evenly over the area, so far strikes are commoner; a third strike the
+  ground.
+- **The flash:** a single rise and fall lighting the clouds (most round the strike), the scene's fill light and the
+  water's reflected sky, weaker with distance.
+- **The bolt:** a branching, camera-facing ribbon for strikes to the ground, flickering with its return strokes.
+- **Thunder:** after the light by the distance over the speed of sound (343 m/s). A rumble of filtered noise, longer
+  and duller from far off, with a crack when the strike is near.
+- **Light:** under a thunderstorm's cloud the day is about half as light as under an overcast (E).
+- **Photosensitivity** (WCAG 2.3.1): no part of the picture flashes more than three times a second.
+  - Each strike is one rise and fall of the light, never a run of flashes.
+  - Strikes are at least two seconds apart.
+  - The bolt's flicker is confined to the thin bolt, a small part of the view.
+  - With reduced motion asked for, the flash is softer and slower and the bolt does not flicker.
+- **Visual and sound only:** the physics never reads the strikes.
+
+### 3.4 Wet surfaces
+
+`materialFx.ts` (addWetness), on every lit material:
+
+- **How wet:** the surfaces wet through in a couple of minutes of rain and dry over half an hour (E). Mist or fog leaves
+  them damp. A new run starts as wet as its weather leaves them.
+- **Darker:** water fills the pores, so porous, rough surfaces (stone, render, soil, wood) darken most (after Lagarde,
+  2013).
+- **Glossier:** a film of water smooths the surface, most on surfaces facing up.
+- **Puddles:** once it has rained a while, puddles stand in hollows on the quays, roads, pavements and slipways, from a
+  noise pattern, and grow as the rain goes on. Each is a smooth, level mirror: of the environment map, and of the low
+  sky over the far side (about the haze's colour), weak looking down and strong at a glancing angle (Schlick's
+  Fresnel). Roofs and cars stay without them.
+
+### 3.5 Night
+
+- **Waterfront lamps** (`lamps.ts`):
+  - posts every 24 m along the towns' quay walls, a metre back from the edge, their lanterns 4.2 m up, lit from dusk
+    to dawn (positions illustrative, not surveyed: E);
+  - their heads glow as sprites;
+  - the water reflects the 16 nearest the camera, each light drawn into a streak towards the viewer by the waves'
+    tilt, as lights across a harbour are.
+- **Navigation lights** existed already.
+- **Lit windows:**
+  - each building has its own share of rooms in use (from a holiday let all but dark to a busy house), fewer late at
+    night: from 22:30, most houses are dark by 01:30, and early risers light theirs from 05:30;
+  - shops stay lit until between 21:00 and 22:30 (Dartmouth time, summer or winter);
+  - each room's light is its own: tungsten, LED, drawn curtains or a television's flicker.
+
+### 3.6 Vegetation
+
+- **The seasons from the date** (`trees.ts`):
+  - spring's fresh green (from mid-April, deepening by June);
+  - autumn's gold and bronze (from October);
+  - bare crowns from late November to April;
+  - about one tree in seven evergreen.
+
+  Each tree is a few days early or late. The far woods, drawn by the land's picture where the planted trees stop,
+  take the same season.
+- **Wind:**
+  - the trees bend and sway with the wind at the camera (from the wind field), more at the top, with a flutter of
+    leaves (a vertex shader on the instanced trees);
+  - the grass shows lighter bands running downwind as gusts bend it.
+
+### 3.7 Measurements
+
+Tranche 2's build (16fc053) and this one were served side by side and timed in turn on the same machine, the same
+four views and method as §1.5 (`tools/gfx-bench.mjs`, ms for four frames, 1280 × 720), each twice, in the opposite
+order the second time. The benchmark now finishes the cloud noise before it times anything (in play it is made over
+the first few seconds, §3.2), so Cinematic is timed with the volumetric clouds drawn. The same build differed by up to 40% between its two runs (High, river chase),
+so only large changes mean anything.
+
+| View | Low, tranche 2 | Low, tranche 3 | High, tranche 2 | High, tranche 3 | Cinematic, tranche 2 | Cinematic, tranche 3 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Start Bay, chase camera | 420, 424 | 526, 407 | 934, 919 | 899, 911 | 1302, 1308 | 1400, 1561 |
+| Start Bay, behind the wake | 455, 550 | 619, 564 | 1455, 1006 | 1063, 999 | 1415, 1378 | 1391, 1492 |
+| River, chase camera | 779, 745 | 814, 758 | 2701, 2254 | 2374, 3161 | 3785, 4202 | 4135, 3989 |
+| Harbour from the drone | 801, 779 | 857, 864 | 2720, 2654 | 2708, 2518 | 4675, 4104 | 4291, 4372 |
+
+- **Low and High:** no change larger than the spread between runs, except the harbour from the drone on Low (about
+  9% in both runs). That was mostly the sky (below), since fixed.
+- **Cinematic:** the Start Bay views cost up to a fifth more, the volumetric clouds over open sea. The river views
+  show no clear change.
+- **Shader programs:** 9 or 10 more on Low and High, 6 more on Cinematic. The textures on materials are unchanged
+  (39.4 MB, E).
+
+The parts were timed against each other in one page (frames timed in turn, the part switched off; ms a frame, medians
+of three; same caveat):
+
+| Part | View | Cost |
+| --- | --- | --- |
+| Volumetric clouds | River chase and harbour drone, High, fair sky | none measurable (most rays are below the horizon and stop at once) |
+| Volumetric clouds | Start Bay, looking just above the horizon, High, fair sky | 22% (896 → 1096) |
+| The sky, drawn first (as built) | Harbour drone, Low | 9% (every pixel was shaded twice) |
+| The sky, drawn after the opaque scene (now) | Harbour drone, Low | none measurable |
+| The lamps and their streaks on the water | River chase, High, 21:30 in October | none measurable |
+| The lamps' loop in the water's shader, by day | Harbour drone, Low | none measurable (skipped while the lamps are off) |
+| Finding new materials to wet, each frame | Harbour drone (2,109 objects) | 0.2 ms of the processor a frame |
+
+- **At start-up** (processor, spread over frames):
+  - the sky's tables take about 0.12 s, and a new sky view about 0.03 s when the sun, the camera's height or the
+    haze has changed enough;
+  - the cloud noise (Ultra and Cinematic) about 1.1 s, a few milliseconds a frame over the first 256 frames (E).
+- **Screenshots:** the sky before and after, the volumetric clouds, and the seasons, lamps, storms and rain are in
+  `docs/graphics/tranche3-2026-12-29/`.
+
+### 3.8 Not done
+
+- **No real GPU** has drawn any of this (#32). The volumetric clouds most need checking on real hardware.
+- **No moon.** The night sky is airglow and stars.
+- **Lightning** does not strike anything in the scene, and there are no cloud shadows.
+- **Rain on surfaces:** no running water on walls or splashes on quays.
+
+## 4. Technique choices
 
 | Technique | Used? | Why |
 | --- | --- | --- |
@@ -256,37 +430,32 @@ the shader. Each cost is the time over the same view without that part (same cav
 | **Refraction and transparency** | Yes (tranche 2) | Traced to the bed in the shader. The bed's height is the physics' depth grid, so the refracted ray finds it directly and the bed is coloured from its material, absorbed along the path. No screen copy and no extra pass, with no gaps at the screen's edge. It does not show what is under the water but not in the grid (hulls, chains); a screen copy would. |
 | **Fluid simulation** (SPH, shallow-water grid) | No | Too costly for the gameplay it adds. The wake map gives persistence and interaction for a few texture passes. |
 | **Wake map** (render-to-texture) | Yes (Medium and above) | It persists, interacts, drifts on the stream and costs about the same for one boat or thirty. |
+| **Physically based sky** (Hillaire 2020 tables) | Yes (tranche 3) | Sunrise, sunset, twilight and haze follow from one model, and the scene's light is taken from the same tables, so the sky and the lighting agree. The tables cost about 0.15 s of CPU at start-up, spread over frames. |
+| **Volumetric clouds** (raymarched, reprojected) | Yes (Ultra and Cinematic, tranche 3) | Clouds with depth, lit through by the sun at its height. Quarter resolution with a fresh offset each frame keeps the cost to 40 steps a pixel: about a fifth more on a view mostly of sky, nothing measurable on one mostly of land and water (§3.7). A painted layer stays on the other presets, in the reflections and in the environment map. |
 
-## 4. The programme for the rest
+## 5. The programme for the rest
 
-Each tranche is a branch and a draft PR for the owner. Tranches 3 and 4 need no owner input. Tranche 5 needs the
-scenery freeze lifted (§5).
+Each tranche is a branch and a draft PR for the owner. Tranche 4 needs no owner input. Tranche 5 needs the scenery
+freeze lifted (§6).
 
 ### Tranche 2: water, the rest (done, §2)
 
 Done as planned, with three differences:
 
-- **Refraction** is traced to the bed in the shader, not done with a screen copy (§3).
+- **Refraction** is traced to the bed in the shader, not done with a screen copy (§4).
 - **The physics' copy of the wakes** is the trails' formula run on the boats' and vessels' recorded tracks, rather
   than a read of the wake map. The two share the formula and the sizes, so they agree.
 - **Added:** the stream's lines on the water, and the fix for a breaking sea from a light air on a strong ebb (§2.4).
 
-### Tranche 3: light and air (no owner input)
+### Tranche 3: light and air (done, §3)
 
-- **Sky:** a physically based sky (Hillaire 2020 transmittance and multiple-scattering tables, computed at start-up),
-  in place of the gradient sky. Sunrise and sunset follow from it.
-- **Clouds:** raymarched volumetric clouds at quarter resolution on Ultra and Cinematic; the present cloud layer
-  stays on the other presets.
-- **Thunderstorms:** lightning lighting the sky and the water for a few frames, a bolt mesh, and thunder delayed by
-  the distance.
-- **Wet surfaces:** a global wetness that darkens materials and smooths their roughness in rain, and puddle sheen on
-  quays.
-- **Night:**
-  - waterfront lamps as instanced sprites, with their reflections streaked on the water;
-  - navigation lights (these exist);
-  - lit windows in the towns, varying building to building.
-- **Vegetation:** seasonal colour from the date (spring green, autumn bronze), and trees and grass swaying in the wind
-  (a vertex shader on the instanced trees, from the wind field).
+Done as planned, with these differences:
+
+- **The volumetric clouds** are not in the reflections or the environment map, which keep the painted layer (§3.2).
+- **Added:**
+  - a darker day under a thunderstorm;
+  - the far woods taking the season as the trees do;
+  - lit windows following the hour (fewer late at night, the shops shutting).
 
 ### Tranche 4: optimisation (no owner input)
 
@@ -338,8 +507,8 @@ the footprint is misplaced or mislabelled, and needs checking before the model i
     animated sprites or low meshes;
   - wildlife (seals hauled out at low water);
   - marina activity (boats leaving and returning, dinghies);
-  - moorings swinging to the tide and wind;
-  - waterfront lighting at dusk.
+  - moorings swinging to the tide and wind.
+- **Done in tranche 3:** waterfront lamps lit at dusk (§3.5).
 - **Budget:** each within a fixed allowance per preset, so the racing frame rate is untouched.
 
 ### The desktop edition (needs an owner decision)
@@ -356,7 +525,7 @@ packaged for desktop:
 WebGPURenderer) later, for compute-shader FFT waves and GPU-driven culling, once it is in every browser the owner
 targets.
 
-## 5. What needs the owner
+## 6. What needs the owner
 
 1. **The scenery freeze (#29):** the brief implies lifting it for the landmarks and living scenery (tranches 5 and 6).
    This document does not lift it. The owner's word is needed.

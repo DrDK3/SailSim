@@ -281,6 +281,9 @@ uniform sampler2D uSurf;     // where the waves break white against rock: 1 at a
 uniform vec4 uSurfBox;       // e0, n0, width, height (m); width 0 = none
 uniform vec2 uSeaward;       // northings (m) where the bed turns from the river's mud to the sea's sand and shingle; x = y: none
 uniform float uPixelAngle;   // the angle one pixel spans (rad): the pixel's footprint on the water
+uniform float uFlash;        // a lightning flash lighting the sky the water reflects (lightning.ts)
+uniform vec4 uLamps[16];     // the waterfront lamps nearest the camera (lamps.ts): x, height above the water, z, 1 (0: none)
+uniform vec3 uLampLight;     // their light (colour × intensity; 0 by day)
 #ifdef SKY_ENV
 uniform sampler2D envMap;    // the sky's light (PMREM of the sky without the sun's disc)
 #include <cube_uv_reflection_fragment>
@@ -392,9 +395,9 @@ vec3 skyLight(vec3 r, float rough) {
   // The sky's own colours (golden at sunset, pale at the horizon) tempered by the water's usual sky tones, so
   // the ripples' tilt does not flash between white and blue; under cloud (drawn by its own dome, not in the
   // sky's map) the grey sky takes over.
-  return mix(mix(grad, env, 0.65), grad, clamp(uCloud * 1.1, 0.0, 1.0));
+  return mix(mix(grad, env, 0.65), grad, clamp(uCloud * 1.1, 0.0, 1.0)) + vec3(0.7, 0.74, 0.9) * uFlash;
 #else
-  return grad;
+  return grad + vec3(0.7, 0.74, 0.9) * uFlash;
 #endif
 }
 
@@ -653,6 +656,27 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
   float Fs = 0.02 + 0.98 * pow(1.0 - max(dot(H, viewDir), 0.0), 5.0);
   float spec = D * Fs * NdotL / (4.0 * max(facing, 0.05));
   col += uSunColor * (1.0 - exp(-spec * 0.12)) * 1.5 * uGlint;
+  // The waterfront lamps at night (lamps.ts): the same highlight for each lamp, its light falling off with the
+  // square of the distance; the waves' tilt draws each into a streak towards the viewer, as lights across a harbour.
+  if (uLampLight.r > 0.0) {
+    float lampSpec = 0.0;
+    float la2 = max(rough, 0.06);
+    la2 *= la2;
+    for (int i = 0; i < 16; i++) {
+      vec4 lp = uLamps[i];
+      if (lp.w > 0.0) {
+        vec3 Lv = lp.xyz - vWorld;
+        float d2 = dot(Lv, Lv);
+        vec3 Ll = Lv * inversesqrt(d2);
+        vec3 Hl = normalize(Ll + viewDir);
+        float nh = max(dot(n, Hl), 0.0);
+        float ddl = nh * nh * (la2 - 1.0) + 1.0;
+        float Fl = 0.02 + 0.98 * pow(1.0 - max(dot(Hl, viewDir), 0.0), 5.0);
+        lampSpec += la2 / (3.14159 * ddl * ddl) * Fl * max(dot(n, Ll), 0.0) / (4.0 * max(facing, 0.05)) / d2;
+      }
+    }
+    col += uLampLight * (1.0 - exp(-lampSpec * 400.0));
+  }
   // Whitecaps: foam on compressed crests, as much as the modelled cover, broken up and streaked downwind.
   // A few per cent cover already reads as a sea of white horses, so the cover is mapped for the eye: none in a
   // light air, scattered white horses at about 10 kn, frequent ones from 15 kn, many at 20 kn and more
@@ -869,6 +893,9 @@ export class Water {
         uRipB: { value: Array.from({ length: N_RIP }, () => new THREE.Vector4()) },
         uRipCount: { value: N_RIP },
         envMap: { value: null },
+        uFlash: { value: 0 },
+        uLamps: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
+        uLampLight: { value: new THREE.Color(0, 0, 0) },
         // The estuary's green-teal (the owner's photographs from above, and the satellite picture's water).
         uDeep: { value: new THREE.Color(0x0f3a36) },
         uShallow: { value: new THREE.Color(0x2a6c62) },
@@ -1139,6 +1166,21 @@ export class Water {
     (this.material.uniforms.uFogColor!.value as THREE.Color).copy(c);
   }
 
+  /**
+   * The waterfront lamps nearest the camera (lamps.ts nearest: x, height above the water, z, 1 per lamp) and how far
+   * they are lit (0 by day … 1 at night): their light streaked across the water.
+   */
+  setLamps(lamps: Float32Array, on: number): void {
+    const u = this.material.uniforms.uLamps!.value as THREE.Vector4[];
+    for (let i = 0; i < u.length; i++) u[i]!.fromArray(lamps, i * 4);
+    (this.material.uniforms.uLampLight!.value as THREE.Color).setRGB(1, 0.72, 0.4).multiplyScalar(1.4 * on);
+  }
+
+  /** A lightning flash (0 … 1): the reflected sky brightens for a moment. */
+  setFlash(level: number): void {
+    this.material.uniforms.uFlash!.value = level;
+  }
+
   setFog(density: number): void {
     this.material.uniforms.uFogDensity!.value = density;
   }
@@ -1147,7 +1189,7 @@ export class Water {
    * The sky the water reflects and the light on it: sun direction, fog, cloud cover (greys the reflected sky),
    * daylight (0 night … 1 day) and the strength of the sun's glint (0 when the sun is hidden).
    */
-  setSky(o: { sunDir: THREE.Vector3; fogColor: THREE.Color; fogDensity: number; cloud: number; day: number; glint: number; sunColor?: THREE.Color }): void {
+  setSky(o: { sunDir: THREE.Vector3; fogColor: THREE.Color; fogDensity: number; cloud: number; day: number; glint: number; sunColor?: THREE.Color; gloom?: number }): void {
     const u = this.material.uniforms;
     if (o.sunColor) (u.uSunColor!.value as THREE.Color).copy(o.sunColor);
     u.uCloud!.value = o.cloud;
@@ -1155,7 +1197,8 @@ export class Water {
     (u.uFogColor!.value as THREE.Color).copy(o.fogColor);
     u.uFogDensity!.value = o.fogDensity;
     // Colours are linear here; the output's sRGB encoding lifts dark values, so night needs a low floor.
-    const light = 0.012 + 0.988 * o.day * o.day;
+    // A thunderstorm's darker day (scene.ts gloom) dims it too.
+    const light = (0.012 + 0.988 * o.day * o.day) * (o.gloom ?? 1);
     (u.uSky!.value as THREE.Color).setHex(0x75a0c4).lerp(new THREE.Color(0x6f777c), o.cloud).multiplyScalar(light);
     (u.uHorizon!.value as THREE.Color).setHex(0xc9dbe6).lerp(new THREE.Color(0x8e979c), o.cloud).multiplyScalar(light);
     u.uGlint!.value = o.glint;

@@ -101,6 +101,10 @@ for (const [name, loc, time, tws, twd, secs, cam, off, lift] of VIEWS) {
   await page.evaluate(async () => {
     const c = window.__squib.controller;
     c.lastWeather = -Infinity;
+    // Volumetric clouds (Ultra, Cinematic): their noise is made a few rows a frame over the first seconds and the
+    // painted layer shows meanwhile; finish it so the frames time the clouds, not the layer.
+    const vc = c.view.volumetric;
+    for (let k = 0; vc && !vc.ready && k < 1000; k++) vc.update(c.view.renderer, c.view.camera, 0, 0, 0, 1);
     for (let i = 0; i < 6; i++) {
       c.frame(performance.now());
       await new Promise((r) => setTimeout(r, 30));

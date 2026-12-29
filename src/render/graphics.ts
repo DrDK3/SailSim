@@ -35,6 +35,11 @@ export interface GraphicsSettings {
   wakeMap: 'off' | 'standard' | 'fine';
   /** Bloom: the brightest light (the sun's glitter on the water, lamps at night) glowing into its surroundings. */
   bloom: boolean;
+  /**
+   * Clouds: 'layer' a cloud layer painted on the sky; 'volumetric' clouds marched as volumes at a quarter of the
+   * resolution (volumetricClouds.ts), lit through by the sun and the sky.
+   */
+  clouds: 'layer' | 'volumetric';
   /** Ambient occlusion: soft darkening where surfaces meet (post.ts), a post-processing pass. */
   ambientOcclusion: boolean;
   /** Foam round the hull, the bow wave and the wake's foam texture. */
@@ -53,13 +58,13 @@ export const PRESETS: Record<GraphicsPreset, Omit<GraphicsSettings, 'preset' | '
    * few vector operations a frame) and the bow spray (a fresh-wind cue) are on here too; both measured with
    * tools/gfx-bench.mjs before and after (docs/JUNIORS_REPORT.md §2).
    */
-  performance: { resolutionScale: 0.75, maxPixelRatio: 1, scenery: 'low', shadows: 'standard', water: 'low', reflections: 'off', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'off', bloom: false },
+  performance: { resolutionScale: 0.75, maxPixelRatio: 1, scenery: 'low', shadows: 'standard', water: 'low', reflections: 'off', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'off', bloom: false, clouds: 'layer' },
   /** Integrated graphics: the detailed water and scenery and the wake map, without the second drawing for reflections. */
-  medium: { resolutionScale: 0.9, maxPixelRatio: 1.25, scenery: 'high', shadows: 'standard', water: 'high', reflections: 'off', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'standard', bloom: false },
-  balanced: { resolutionScale: 1, maxPixelRatio: 1.5, scenery: 'high', shadows: 'standard', water: 'high', reflections: 'low', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'standard', bloom: false },
-  ultra: { resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'high', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'fine', bloom: false },
+  medium: { resolutionScale: 0.9, maxPixelRatio: 1.25, scenery: 'high', shadows: 'standard', water: 'high', reflections: 'off', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'standard', bloom: false, clouds: 'layer' },
+  balanced: { resolutionScale: 1, maxPixelRatio: 1.5, scenery: 'high', shadows: 'standard', water: 'high', reflections: 'low', ambientOcclusion: false, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'standard', bloom: false, clouds: 'layer' },
+  ultra: { resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'high', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'fine', bloom: false, clouds: 'volumetric' },
   /** For a capable graphics card, replays and pictures: everything at full resolution, with bloom. */
-  cinematic: { resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'full', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'fine', bloom: true },
+  cinematic: { resolutionScale: 1, maxPixelRatio: 2, scenery: 'high', shadows: 'fine', water: 'high', reflections: 'full', ambientOcclusion: true, hullFoam: true, spray: true, atmosphere: true, wakeMap: 'fine', bloom: true, clouds: 'volumetric' },
 };
 
 /**
@@ -118,6 +123,7 @@ export function loadGraphics(rendererName: string): GraphicsSettings {
     // Saved before the wake map and bloom: as their preset has them now.
     wakeMap: r.wakeMap === 'off' || r.wakeMap === 'standard' || r.wakeMap === 'fine' ? r.wakeMap : (PRESETS[r.preset as GraphicsPreset] ?? base).wakeMap,
     bloom: typeof r.bloom === 'boolean' ? r.bloom : (PRESETS[r.preset as GraphicsPreset] ?? base).bloom,
+    clouds: r.clouds === 'layer' || r.clouds === 'volumetric' ? r.clouds : (PRESETS[r.preset as GraphicsPreset] ?? base).clouds,
     ambientOcclusion: typeof r.ambientOcclusion === 'boolean' ? r.ambientOcclusion : base.ambientOcclusion,
     hullFoam: typeof r.hullFoam === 'boolean' ? r.hullFoam : base.hullFoam,
     spray: typeof r.spray === 'boolean' ? r.spray : base.spray,

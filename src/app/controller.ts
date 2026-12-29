@@ -68,6 +68,7 @@ import { countdownCall } from './countdown';
 import { SHARE_LONG_CHARS, SHARE_MAX_CHARS, decodeShare, encodeShare, sharedPayload, shareUrl } from './shareLink';
 import { Speaker } from '../render/speech';
 import { WindFollower, drillVerdict, lineBias, lineReadout, scoreStart, type DrillStart, type LineBias, type LineReadout, type P } from './startLine';
+import { thunderDelay } from '../render/lightning';
 import { SoundScape, type AudioSettings } from '../render/audio';
 import { PRESET_ORDER, presetSettings, type GraphicsPreset, type GraphicsSettings } from '../render/graphics';
 import { lightingStart, type LightingPreset } from './lighting';
@@ -2463,6 +2464,8 @@ export class SimController {
         : undefined,
       fleet: this.race || this.ghost ? { prev: this.fleetPrev, curr: this.fleetCurr, showLabels: this.showLabels } : undefined,
     });
+    // Thunder for the lightning just drawn, after the light by the distance over the speed of sound (lightning.ts).
+    for (const st of this.view?.takeStrikes() ?? []) this.sound.thunder(st.distanceM, thunderDelay(st.distanceM), st.seed);
     // The masthead's picture by the compass: the same apparent wind and draw clock as the burgee at the masthead.
     this.inset?.render(this.currSnap.awa, this.currSnap.aws, this.renderTime, now);
     ev.contact = ev.grounding = 0;

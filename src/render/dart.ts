@@ -30,10 +30,11 @@ import { RailwayView } from './railway';
 import { dartBerths, type RiverTraffic } from '../sim/env/traffic';
 import { makeLabel } from './labels';
 import { TrafficView, minehunterModel, navyTrainingBoatModel, shipOnFootprint } from './traffic';
-import { Woodland } from './trees';
+import { FOLIAGE, Woodland, dayOfYear } from './trees';
 import { BUMP_GLSL, bumpBlock } from './bump';
 import { StreetLife, TOWNS, type RoadsData } from './population';
 import { quayMesh } from './quays';
+import { WaterfrontLamps, quayLamps } from './lamps';
 import { fillBehindQuays, type QuayWall } from '../sim/env/quays';
 import { RoadNetwork } from './roads';
 import { buildRdycClub, buildRdycPines, buildRdycPontoonGear, rdycForeshore, rdycKeepOut, rdycPlatformAt, type RdycClub } from './rdyc';
@@ -178,7 +179,7 @@ export class DartScene {
   private readonly markLights: { mesh: THREE.Mesh; period: number; flashes: number }[] = [];
   private lastMooringUpdate = -Infinity;
   private readonly features?: DartFeatures;
-  private readonly buildingUniforms = { uNight: { value: 0 } };
+  private readonly buildingUniforms: BuildingUniforms = { uNight: { value: 0 }, uLateNight: { value: 0 }, uShopsShut: { value: 0 } };
   /** For the water surface (scene.ts): tidal water and its banks, so low ground inland stays dry. */
   readonly waterMask?: WaterMask;
   /** The same mask read back (signed distance to the tidal water, m, > 0 in it), where the browser could read it. */
@@ -186,6 +187,11 @@ export class DartScene {
   private readonly woodland?: Woodland;
   private readonly railway?: RailwayView;
   private readonly street?: StreetLife;
+  /** The waterfront lamps (lamps.ts) and how far they are lit; the picture's height (the glows' size). */
+  private readonly lamps?: WaterfrontLamps;
+  private lampsOn = 0;
+  private hoursAt = NaN;
+  private viewportH = 720;
   private pontoons?: Pontoons;
   private readonly ensigns: ClubEnsign[] = [];
   private readonly burgees: ClubBurgee[] = [];
@@ -242,6 +248,9 @@ export class DartScene {
     this.buildTerrain();
     if (input.quays?.length) {
       this.fixed.add(quayMesh(input.quays));
+      // Lamp posts along the quays, lit from dusk (lamps.ts).
+      this.lamps = new WaterfrontLamps(quayLamps(input.quays), (e, n) => this.groundAt(e, n));
+      this.fixed.add(this.lamps.group);
       // The Boatfloat's railings, ladders, arch and small boats (src/render/boatfloat.ts).
       const bfWalls = boatfloatWalls(input.quays);
       if (bfWalls.length) {
@@ -430,10 +439,13 @@ export class DartScene {
       tex.needsUpdate = true;
       // The satellite colours already contain sunlight: scale the albedo down so the scene's lights don't double it.
       material = new THREE.MeshStandardMaterial({ map: tex, color: 0x8a8a8a, roughness: 1, metalness: 0, envMapIntensity: 0.25 });
+      // Rain stands in puddles on its roads and quaysides (materialFx.ts addWetness).
+      material.userData.puddles = true;
       terrainDetail(material as THREE.MeshStandardMaterial, this.waterMask, this.foreshore);
       this.terrainMaterial = material;
     } else {
       material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+      material.userData.puddles = true;
     }
     const z = (i: number, j: number) => g.values[Math.min(j, g.ny - 1) * g.nx + Math.min(i, g.nx - 1)]!;
     const width = d.nx * d.cell;
@@ -957,6 +969,15 @@ export class DartScene {
   /** Point size scale for the drawing buffer's height (pixels), for the boats' spray. */
   setSprayViewport(heightPx: number, fovDeg: number): void {
     this.traffic.setSprayViewport(heightPx, fovDeg);
+    this.viewportH = heightPx;
+    this.lamps?.set(this.lampsOn, heightPx);
+  }
+
+  /** The waterfront lamps nearest a point (three.js x, z) for the water's reflections, and how far they are lit. */
+  lampsNear(x: number, z: number, waterLevel: number, out: Float32Array): number {
+    if (!this.lamps || !(this.lampsOn > 0)) return 0;
+    this.lamps.nearest(x, z, waterLevel, out);
+    return this.lampsOn;
   }
 
   setDaylight(day: number): void {
@@ -968,6 +989,10 @@ export class DartScene {
     this.buildingUniforms.uNight.value = x * x * (3 - 2 * x);
     this.club?.setNight(x * x * (3 - 2 * x));
     this.royalDart?.setNight(x * x * (3 - 2 * x));
+    // The lamps come on a little before the windows (dusk) and stay on until dawn.
+    const l = Math.min(1, Math.max(0, (0.7 - day) / 0.35));
+    this.lampsOn = l * l * (3 - 2 * l);
+    this.lamps?.set(this.lampsOn, this.viewportH);
   }
 
   // ------------------------------------------------------------- piers etc.
@@ -1081,6 +1106,7 @@ export class DartScene {
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x9c988e, roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
+    (mesh.material as THREE.MeshStandardMaterial).userData.puddles = true;
     mesh.name = 'slipways';
     mesh.receiveShadow = true;
     return mesh;
@@ -1287,6 +1313,19 @@ export class DartScene {
     for (const l of this.labels.children) l.visible = u.showLabels ? l.position.distanceTo(cam) < LABEL_RANGE_M : l === reveal;
 
     this.woodland?.update(u.camera);
+    // The windows' hour: fewer lit late at night, the shops shut (nightHours; a minute's resolution is plenty).
+    if (!(Math.abs(u.epochMs - this.hoursAt) < 60000)) {
+      const nh = nightHours(u.epochMs);
+      this.buildingUniforms.uLateNight.value = nh.late;
+      this.buildingUniforms.uShopsShut.value = nh.shut;
+      this.hoursAt = u.epochMs;
+    }
+    // The trees' wind (from the wind field at the camera), clock and day of the year (trees.ts).
+    FOLIAGE.uFoliageTime.value = u.time;
+    FOLIAGE.uFoliageDay.value = dayOfYear(u.epochMs);
+    const fw = trueWindAt(u.windAt, -cam.z, cam.x, wind);
+    // The way the wind blows to, in three.js x, z (fromDir is the compass direction it comes from).
+    FOLIAGE.uFoliageWind.value.set(-Math.sin(fw.fromDir) * fw.speed, Math.cos(fw.fromDir) * fw.speed);
     this.street?.update(u.time, u.camera);
     if (u.showLabels) this.declutter(u.camera);
   }
@@ -1397,14 +1436,40 @@ function hipRidge(pts: [number, number][]): { halfWidth: number; at: (p: [number
   };
 }
 
+/** The buildings' night: how dark it is, how late (most houses dark in the small hours) and whether the shops have shut. */
+interface BuildingUniforms {
+  uNight: { value: number };
+  uLateNight: { value: number };
+  uShopsShut: { value: number };
+}
+
+/**
+ * The hour's effect on the lit windows (local time in Dartmouth): `late` 0 in the evening … 1 from 01:30 until early
+ * risers from 05:30, `shut` 0 while shops are open … 1 from 22:30 to 07:00 (E).
+ */
+export function nightHours(epochMs: number): { late: number; shut: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(epochMs));
+  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) + Number(parts.find((p) => p.type === 'minute')?.value ?? 0) / 60;
+  const ss = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  // Hours after noon, so the night runs on without a break at midnight.
+  const x = (h + 12) % 24;
+  return { late: ss(10.5, 13.5, x) * (1 - ss(17.5, 19, x)), shut: ss(9, 10.5, x) * (1 - ss(18.5, 19, x)) };
+}
+
 /**
  * Walls and roofs with vertex colours, plus windows drawn per fragment from each wall's (u along the wall,
  * height above the base) coordinates: a grid of bays and storeys, dark glass by day, some lit warm at night.
  */
-function buildingMaterial(uniforms: { uNight: { value: number } }): THREE.MeshStandardMaterial {
+function buildingMaterial(uniforms: BuildingUniforms): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, envMapIntensity: 0.4 });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = uniforms.uNight;
+    shader.uniforms.uLateNight = uniforms.uLateNight;
+    shader.uniforms.uShopsShut = uniforms.uShopsShut;
+    shader.uniforms.uFoliageTime = FOLIAGE.uFoliageTime;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aWall;\nattribute float aGround;\nvarying vec4 vWall;\nvarying float vGround;\nvarying vec3 vBWorld;\nvarying vec3 vBNormal;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWall = aWall;\nvGround = aGround;\nvBWorld = transformed;\nvBNormal = objectNormal;');
@@ -1413,6 +1478,10 @@ function buildingMaterial(uniforms: { uNight: { value: number } }): THREE.MeshSt
         '#include <common>',
         `#include <common>
         uniform float uNight;
+        uniform float uLateNight;   // 0 in the evening … 1 in the small hours: most houses dark
+        uniform float uShopsShut;   // 0 while the shops are open … 1 once they have shut
+        uniform float uFoliageTime; // the clock (s), for a television's flicker
+        vec3 winTint = vec3(1.0, 0.72, 0.38);
         varying vec4 vWall;
         varying float vGround;
         varying vec3 vBWorld;
@@ -1564,10 +1633,19 @@ function buildingMaterial(uniforms: { uNight: { value: number } }): THREE.MeshSt
           }
           diffuseColor.rgb = mix(diffuseColor.rgb, frameCol, frame);
           diffuseColor.rgb = mix(diffuseColor.rgb, glassCol, glass);
-          winLit = glass * step(shopFloor ? 0.2 : 0.6, fract(sin(dot(vec2(bay + seed, storey + seed * 1.7), vec2(12.9898, 78.233))) * 43758.5453));
+          // Lit windows, building by building: each has its own share of rooms in use (a holiday let all but dark, a
+          // busy house), fewer late at night; shops lit until they shut. Each room's light its own: tungsten, LED,
+          // drawn curtains or a television (E, by eye).
+          float bSeed = fract(seed * 0.917 + 0.13);
+          float occ = mix(0.1, 0.8, bSeed) * (1.0 - uLateNight * mix(0.55, 0.95, fract(bSeed * 7.1)));
+          float wHash = fract(sin(dot(vec2(bay + seed, storey + seed * 1.7), vec2(12.9898, 78.233))) * 43758.5453);
+          winLit = glass * step(1.0 - (shopFloor ? 0.8 * (1.0 - uShopsShut) + 0.1 * uShopsShut : occ), wHash);
+          float kind = fract(wHash * 17.3 + bSeed * 3.1);
+          winTint = kind < 0.55 ? vec3(1.0, 0.72, 0.38) : kind < 0.75 ? vec3(0.95, 0.9, 0.8) : kind < 0.93 ? vec3(0.75, 0.36, 0.16) * 0.7
+            : vec3(0.42, 0.52, 0.9) * (0.55 + 0.15 * sin(uFoliageTime * 2.3 + wHash * 40.0));
         }`,
       )
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.72, 0.38) * 1.6 * winLit * uNight;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += winTint * 1.6 * winLit * uNight;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -1614,6 +1692,9 @@ export function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask, f
     shader.uniforms.uTideAgo1 = foreshore?.uTideAgo1 ?? { value: new THREE.Vector3(-99, -99, -99) };
     shader.uniforms.uTideAgo2 = foreshore?.uTideAgo2 ?? { value: new THREE.Vector3(-99, -99, -99) };
     shader.uniforms.uSeawardT = foreshore?.uSeawardT ?? { value: new THREE.Vector2(0, 0) };
+    shader.uniforms.uFoliageDay = FOLIAGE.uFoliageDay;
+    shader.uniforms.uFoliageWind = FOLIAGE.uFoliageWind;
+    shader.uniforms.uFoliageTime = FOLIAGE.uFoliageTime;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGround;\nvarying float vUpright;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = transformed;\nvUpright = objectNormal.y;');
@@ -1630,6 +1711,9 @@ export function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask, f
         uniform vec3 uTideAgo1;     // 1, 2, 3 hours ago
         uniform vec3 uTideAgo2;     // 4, 5, 6 hours ago
         uniform vec2 uSeawardT;     // northings where the foreshore turns from mud to sand and shingle
+        uniform float uFoliageDay;  // the day of the year, the wind (three.js x, z, m/s) and the clock (trees.ts)
+        uniform vec2 uFoliageWind;
+        uniform float uFoliageTime;
         // Hours since the tide last stood at height y (0 under water now; 99 if not in the last six hours), between
         // the hourly levels.
         float tStep(float y, float a, float b, float k) { return (b >= y && a < y) ? k + (y - a) / max(b - a, 1e-4) : 99.0; }
@@ -1701,6 +1785,34 @@ export function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask, f
         float tl = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         diffuseColor.rgb = max(mix(vec3(tl), diffuseColor.rgb, 1.4) * 0.9, 0.0);
         diffuseColor.rgb *= 0.84 + 0.32 * tn;
+        // The woods the trees no longer reach (the picture stands for them far off) take the trees' season (trees.ts:
+        // a dark, green pixel, the planting's own test); grass shows the wind, lighter bands running downwind as the
+        // blades bend and show their paler sides (E, by eye).
+        float greenPx = step(px.r * 1.12, px.g) * step(px.b * 1.08, px.g);
+        float woodPx = greenPx * smoothstep(0.065, 0.042, pl);
+        if (woodPx > 0.0) {
+          float sd = uFoliageDay + (tn - 0.5) * 18.0;
+          float leafOn = smoothstep(102.0, 125.0, sd) * (1.0 - smoothstep(312.0, 340.0, sd));
+          float fresh = smoothstep(102.0, 118.0, sd) * (1.0 - smoothstep(135.0, 165.0, sd));
+          float turn = smoothstep(272.0, 302.0, sd);
+          vec3 sc = diffuseColor.rgb;
+          float sl = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+          vec3 hue = mix(vec3(1.4, 0.85, 0.22), vec3(1.2, 0.6, 0.2), tNoise(vGround.xz * 0.05));
+          vec3 seasonal = mix(vec3(1.05, 0.9, 0.85) * sl, mix(mix(sc, sc * vec3(1.15, 1.3, 0.62), fresh), hue * sl, turn * 0.85), leafOn);
+          diffuseColor.rgb = mix(sc, seasonal, woodPx);
+        }
+        float windU = length(uFoliageWind);
+        float grassPx = greenPx * (1.0 - woodPx) * (1.0 - steep) * (1.0 - tidal);
+        if (grassPx > 0.0 && windU > 2.0) {
+          float gd = length(vGround.xz - cameraPosition.xz);
+          if (gd < 1500.0) {
+            vec2 gdir = uFoliageWind / windU;
+            vec2 gq = vGround.xz - uFoliageWind * uFoliageTime * 0.8;
+            vec2 gr = vec2(dot(gq, gdir), dot(gq, vec2(-gdir.y, gdir.x)));
+            float band = tNoise(gr * vec2(0.06, 0.02)) * 0.65 + tNoise(gr * vec2(0.2, 0.07)) * 0.35;
+            diffuseColor.rgb *= 1.0 + (band - 0.5) * 0.22 * smoothstep(2.0, 10.0, windU) * grassPx * (1.0 - smoothstep(900.0, 1500.0, gd));
+          }
+        }
         // Rock: dark slate with ochre lichen, on steep ground at the water and on the steepest faces.
         float rock = steep * max(smoothstep(-30.0, -6.0, d2w) * smoothstep(14.0, 6.0, vGround.y), smoothstep(0.62, 0.5, vUpright));
         float lichen = smoothstep(0.55, 0.8, tNoise(vGround.xz * 0.9 + vGround.y * 0.6));
