@@ -19,6 +19,7 @@ import type { WaveField } from '../sim/env/waves';
 import { PlanarReflection } from './reflection';
 import { PostPipeline } from './post';
 import { WakeMap } from './wakeMap';
+import { StreamMap, STREAM_METRES } from './streamMap';
 import { WakeTrail, HullFoam, BowSpray, Spindrift } from './boatWater';
 import { SUN_THROUGH, VIEWPORT } from './materialFx';
 import { DEFAULT_CAMERA_MOTION, loadGraphics, pixelRatioFor, saveGraphics, type GraphicsSettings } from './graphics';
@@ -264,6 +265,9 @@ export class SceneView {
   private postKey = '';
   /** Every vessel's wake persisting on the water (wakeMap.ts); undefined on the Low preset or without half-float targets. */
   private wakeMap?: WakeMap;
+  /** The stream drawn on the water (streamMap.ts): with the High water, on the Dart only. */
+  private streamMap?: StreamMap;
+  private waterHigh = false;
   private readonly bufferSize = new THREE.Vector2();
   private baseFogDensity = FOG_DENSITY;
   private weather?: SceneWeather;
@@ -512,6 +516,7 @@ export class SceneView {
     this.water.setBed(dart?.bed);
     this.water.setSeaward(dart?.seaward);
     this.water.setSurf(dart?.surf);
+    this.applyStreamMap();
     if (dart) {
       const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
       dart.setSprayViewport(size.y, this.camera.fov);
@@ -882,7 +887,29 @@ export class SceneView {
     this.spindrift.enabled = g.spray;
     this.fleet.foamOn = g.hullFoam;
     this.applyWakeMap(g.wakeMap ?? 'off');
+    this.waterHigh = g.water === 'high';
+    this.applyStreamMap();
     this.applyWeather();
+  }
+
+  /** The stream map with the High water on the Dart (its lines are drawn once a whole map is made), else none. */
+  private applyStreamMap(): void {
+    if (this.waterHigh && this.dart) {
+      this.streamMap ??= new StreamMap();
+      return;
+    }
+    this.water.setStreamMap(undefined);
+    this.streamMap?.dispose();
+    this.streamMap = undefined;
+  }
+
+  /** Where the camera's line of sight meets the sea, at most `reach` m ahead (Three.js x, z). */
+  private lookPoint(reach: number): { x: number; z: number } {
+    const cam = this.camera.position;
+    const look = this.camera.getWorldDirection(SCREEN_SCRATCH);
+    const ahead = look.y < -0.02 ? Math.min(reach, (Math.max(0, cam.y) / -look.y) * Math.hypot(look.x, look.z)) : reach;
+    const flat = Math.hypot(look.x, look.z) || 1;
+    return { x: cam.x + (look.x / flat) * ahead, z: cam.z + (look.z / flat) * ahead };
   }
 
   /** The wake map at the preset's size, or none (each boat's trail drawn as a ribbon, the ferries' as flat Vs). */
@@ -1126,15 +1153,15 @@ export class SceneView {
       // Every trail is up to date: draw them into the map, the old one carried by the stream. The map is centred on
       // the water the camera looks at (where its line of sight meets the sea, at most a third of the map ahead), so a
       // high camera looking down the harbour holds the wakes it sees, not those behind it.
-      const cam = this.camera.position;
-      const look = this.camera.getWorldDirection(SCREEN_SCRATCH);
-      const reach = this.wakeMap.metres / 3;
-      const ahead = look.y < -0.02 ? Math.min(reach, (Math.max(0, cam.y) / -look.y) * Math.hypot(look.x, look.z)) : reach;
-      const flat = Math.hypot(look.x, look.z) || 1;
-      const cx = cam.x + (look.x / flat) * ahead;
-      const cz = cam.z + (look.z / flat) * ahead;
-      const st = env?.dart?.stream ? env.dart.stream(-cz, cx) : { n: 0, e: 0 };
-      this.wakeMap.update(cx, cz, frameDt, { x: st.e, z: -st.n });
+      const c = this.lookPoint(this.wakeMap.metres / 3);
+      const st = env?.dart?.stream ? env.dart.stream(-c.z, c.x) : { n: 0, e: 0 };
+      this.wakeMap.update(c.x, c.z, frameDt, { x: st.e, z: -st.n });
+    }
+    if (this.streamMap && env?.dart?.stream) {
+      // A few rows of the stream a frame; its lines are drawn once the first whole map is made.
+      const c = this.lookPoint(STREAM_METRES / 3);
+      this.streamMap.update(c.x, c.z, env.dart.stream);
+      if (this.streamMap.ready && !this.water.streamMapOn) this.water.setStreamMap(this.streamMap);
     }
     this.drawReflection();
     VIEWPORT.uViewportH.value = this.renderer.getDrawingBufferSize(this.bufferSize).y;

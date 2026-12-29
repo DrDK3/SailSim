@@ -1719,11 +1719,18 @@ export function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask, f
         // Wet where the tide has been: at the water's edge, and where the falling tide has uncovered the ground, drying
         // over the hours after (mud holds its water for hours, sand drains in about one, E). Wet ground is darker and
         // glossier; on flat mud the water stands in pools that mirror the sky.
-        float hd = hoursDry(vGround.y);
-        float tWet = (vGround.y < uTideNow + 0.06 + uRunUp ? 1.0 : exp(-hd / mix(3.0, 1.0, coarseT))) * tidal * (1.0 - 0.6 * steep);
-        vec2 tq = mat2(0.8, -0.6, 0.6, 0.8) * vGround.xz;
-        float tPool = smoothstep(0.58, 0.72, tNoise(tq * 0.12) * 0.7 + tNoise(tq * 0.6) * 0.3) * smoothstep(0.985, 0.998, vUpright)
-          * smoothstep(0.3, 0.7, tWet) * (1.0 - coarseT) * mud;
+        // Worked out only near tidal water (most of the land is not: its pixels pay nothing for it).
+        float tWet = 0.0;
+        float tPool = 0.0;
+        if (tidal > 0.0) {
+          float hd = hoursDry(vGround.y);
+          tWet = (vGround.y < uTideNow + 0.06 + uRunUp ? 1.0 : exp(-hd / mix(3.0, 1.0, coarseT))) * tidal * (1.0 - 0.6 * steep);
+          if (mud > 0.0 && tWet > 0.3 && vUpright > 0.985 && coarseT < 1.0) {
+            vec2 tq = mat2(0.8, -0.6, 0.6, 0.8) * vGround.xz;
+            tPool = smoothstep(0.58, 0.72, tNoise(tq * 0.12) * 0.7 + tNoise(tq * 0.6) * 0.3) * smoothstep(0.985, 0.998, vUpright)
+              * smoothstep(0.3, 0.7, tWet) * (1.0 - coarseT) * mud;
+          }
+        }
         // The foreshore's colours above were matched by eye to the owner's photographs with a fixed darkening towards
         // the water (×0.65 at −2.5 m to ×1 at +1.5 m ODN): wet ground keeps that ×0.65, dried mud lightens past the old
         // top (dry mud reflects about twice the light of wet, E). Other ground the tide covers darkens a little less.

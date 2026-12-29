@@ -5,7 +5,7 @@ premium independent racing game", with water the most important element. The bri
 features), regional water character, environment graphics, eleven named landmarks, living scenery, and five graphics
 presets. That is several months of work. This document records:
 
-- what the first tranche (branch `water-fidelity`) does;
+- what the first two tranches (branch `water-fidelity`) do;
 - the technique choices and why;
 - the programme for the rest;
 - what needs the owner.
@@ -67,8 +67,8 @@ motor boats.
   - the foam whitens the water, broken up by noise.
 - **Sized for each vessel** (E): a ferry's wake is wider and taller than a Squib's.
 - **The ferries ride the drawn sea**, the same way the user's boat does.
-- **Not yet:** the physics does not feel other boats' wakes, and the CPU ride (the boats' heave) ignores the wake
-  heights.
+- **Since tranche 2** the physics feels other boats' wakes (§2.6). The drawn boats' heave (the CPU ride) still
+  ignores the wake heights: a boat rolls in a wake but does not rise and fall with it.
 
 ### 1.3 Smaller additions
 
@@ -114,7 +114,138 @@ before this branch (d52de6e) at the same settings. Two runs of the same build di
 - Screenshots of every view are in `docs/graphics/tranche1-2026-12-29/` (`before-after-high.jpg` compares main and now
   at High).
 
-## 2. Technique choices
+## 2. Tranche 2: the rest of the water
+
+### 2.1 The bed through the water
+
+Where the water is shallow enough, the bed shows through it:
+
+- **Refraction:** the line of sight bends at the surface (Snell's law, by the per-pixel normal) and is followed down to
+  the bed. The bed's height is the depth grid the physics uses, so no extra drawing pass is needed and nothing is
+  copied from the screen (§3).
+- **Depth colour and transparency:** the bed's light is absorbed along the path down and back. River water is
+  browner and murkier than the bay's (E); the change runs from north −760 to −1150 m, about the harbour mouth (E).
+- **The bed itself:** mud with weed and shingle in the river; sand with ripples and shingle in the bay.
+- **Caustics:** a moving net of light on a sunlit bed under 5 m, fainter in the murky river (High and above).
+- **Cost:** the bed is coloured only where some of its light comes back (in the channel, under some 5 m, none does).
+
+### 2.2 The foreshore: wet after the tide
+
+- The ground below the waves' run-up is wet: darker and glossier, reflecting the sky.
+- Ground the falling tide uncovered in the last six hours dries over those hours: mud more slowly (e-folding about
+  3 h, E) than sand (about 1 h, E). Dry mud is paler.
+- Pools left on flat mud shine like mirrors.
+
+### 2.3 The shoreline
+
+- **Swash:** on the beaches, the water's edge runs up and back with the waves (run-up 0.4 × Hs, E), with a thin foam
+  front.
+- **Surf at the rocks:** a map of where rock meets the sea (cliff feet, ledges, boulders, islets). White water boils
+  there in proportion to the sea's height (High and above). The castle rocks are sheltered from the south: Hs about
+  0.2 m in a southerly, so they boil only in a big sea.
+
+### 2.4 Whitecaps, streaks, and wind against the tide
+
+- **White horses by Beaufort:** their number follows the whitecap cover the sea-state model gives (Monahan's
+  formula). Their size grows with it. Near the camera each is drawn; far away, their averaged whiteness. In
+  screenshots, force 3 shows a few scattered white horses, force 4 more, force 6 many, and force 7 large, irregular
+  patches.
+- **Streaks along the wind** from about force 5.
+- **A light air against a strong stream no longer raises a breaking sea.** Where an ebb is strong enough to stop the
+  short wind waves ("blocking"), the sea state gave them the steepest height a wave can have at that length, however
+  little wind there was, and at least 15% whitecaps. So a 5 kn breeze over a spring ebb drew a 0.4 m breaking sea in
+  the harbour. The wave field now takes blocked waves at most 2.5 times their slack-water height. White water from
+  blocking needs 8 to 14 kn of wind over the water (both E). The cockpit and the damage report keep the old height,
+  so runs recorded before reproduce.
+
+### 2.5 Spray
+
+- **Spindrift:** puffs blown off the crests ahead of the camera, from force 6, at full strength by force 8.
+- **Bow splash:** sized by how hard the bow drops into a wave and how fast she is going.
+- **Planing craft:** RIBs and motor cruisers trim bow-up over the hump (about 5.5° and 4.5°) and settle on the
+  plane (3.5° and 3°, E). They throw bow sheets, and a RIB a rooster tail, within 500 m of the camera. Squibs do not
+  plane.
+
+### 2.6 The boats feel other vessels' wakes
+
+When the boats feel the waves (the '+waves' rules), each feels every other boat's and vessel's wake.
+
+- **Tracks:** the fleet keeps each track for a minute, recorded once a second from the traffic's timetable and the
+  boats' own states. A replay feels the same wakes.
+- **Wake waves:** at a boat, each wake adds transverse waves inside its Kelvin wedge and divergent waves along its
+  arms. They are averaged over her hull, as the sea's waves are.
+- **One formula and one set of sizes** serve the physics and the drawn wake (`src/sim/env/wakes.ts`). The drawn wake
+  now spreads as a ship's wake does: its transverse waves fall off as the inverse square root of the distance astern,
+  its divergent waves as the inverse cube root. It lasts a minute, and its divergent waves run outward.
+- **Result:** a Squib lying head to wind 10 m off an 18 m ferry's track (3 m/s) rolls up to ±7° in its wash, with
+  the wash's two-second period. In calm water she rolls ±0.7°. Her own roll period is close to two seconds, so the
+  roll builds up over a few waves.
+- **Cost:** a ten-boat fleet bunched inside each other's wakes took 25 ms of computing a simulated second, against
+  18–22 ms without. That is under 3% of one processor core.
+
+### 2.7 The stream on the water
+
+A small map of the tidal stream follows the camera: 64 × 64 points over 2 km, eight rows sampled a frame. From it the
+water shows:
+
+- **foam strings:** thin, broken lines of bubbles about a hundred metres long, along the fastest water;
+- **slick lines:** smooth bands where the stream meets slacker water;
+- **ruffled water** along that edge.
+
+All three are carried down the stream at its own speed. Their lines follow its direction (the two nearest of sixteen
+fixed directions, handed over sharply). High and above, on the Dart.
+
+### 2.8 Regional character, checked against the brief
+
+| Place | The brief asks | Now |
+| --- | --- | --- |
+| Start Bay | Offshore swell, larger waves, whitecaps, exposed wind, harder handling | Swell from the open sea; white horses by Beaufort; spindrift in a gale; surf at the rocks; swash on the beaches. The boat feels the swell and the wind sea (tranche 1). |
+| Dartmouth Harbour | Sheltered but dynamic; ferry wakes; boat disturbance; tidal currents | Little swell. Wakes that linger, cross and now rock the boats. The stream shown on the water. No breaking sea from a light air on the ebb. |
+| Noss, Dittisham, the middle river | Broad reflections; changing currents; sheltered and exposed reaches | Planar reflections in calm water (High and above). The stream's lines change with the tide and the reach. The wind sea grows with the fetch along each reach (sea-state model). |
+
+### 2.9 Measurements
+
+Same four views and method as §1.5 (`tools/gfx-bench.mjs`, ms for four frames). Two runs of this build differed by
+up to 22% (the machine's speed drifted), so only large changes mean anything. "Tranche 2" gives the first run, then
+the second; both were taken before the last two savings below.
+
+| View | Low, tranche 1 | Low, tranche 2 | High, tranche 1 | High, tranche 2 | Cinematic, tranche 1 | Cinematic, tranche 2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Start Bay, chase camera | 421 | 562, 463 | 867 | 1006, 1181 | 1552 | 1660 |
+| Start Bay, behind the wake | 420 | 525, 588 | 1222 | 1112, 1158 | 1538 | 1620 |
+| River, chase camera | 722 | 1027, 997 | 2100 | 2629, 3212 | 3540 | 4806 |
+| Harbour from the drone | 952 | 809, 965 | 2297–2612 | 2918, 3050 | 3938 | 5338 |
+
+The parts were measured against each other in one page instead: frames timed in turn, each part switched off in
+the shader. Each cost is the time over the same view without that part (same caveat):
+
+| Part | View | Cost |
+| --- | --- | --- |
+| The bed under the water | River chase, High | 6% (it was 13% before it was skipped where unseen) |
+| White horses | River chase, High, 12 kn | 11% |
+| White horses | Start Bay chase, Low, 16 kn | 17% |
+| Streaks along the wind | Start Bay chase, Low, 16 kn | none measurable |
+| The shore's wash and swash | Start Bay chase and river chase, Low | 11–13%, nearly all of it far from any shore; now skipped there |
+| The stream's lines | River chase and harbour drone, High | 0–8% |
+| The High water against the Low | River chase | High costs a third more |
+
+- **Savings made after measuring:**
+  - the bed is coloured only where its light comes back;
+  - the bay's sand is not worked out in the river, nor the river's mud in the bay;
+  - the shore's wash and swash are worked out only near the water's edge;
+  - Low's white horses reuse a noise lookup;
+  - the land's wet foreshore and pools are worked out only near tidal water.
+
+  The last two came after both benchmark runs.
+- **What is left:** the river views cost a quarter to a third more than after tranche 1, mostly the white horses
+  and the bed. On a graphics card these are cheap, but no card has been tried (#32). Tranche 4 should measure on
+  real hardware first.
+- **The physics:** the wakes cost under 3% of a processor core for ten boats (§2.6). The stream map samples 512
+  points of the stream a frame.
+- **Screenshots:** every view at each preset, and the stream on a spring ebb (`stream-*.jpg`), are in
+  `docs/graphics/tranche2-2026-12-29/`.
+
+## 3. Technique choices
 
 | Technique | Used? | Why |
 | --- | --- | --- |
@@ -122,35 +253,23 @@ before this branch (d52de6e) at the same settings. Two runs of the same build di
 | **FFT spectral ocean** (Tessendorf) | Not yet | It gives richer short chop, but its heights live in GPU textures: the physics would need a GPU readback (a frame late, and stalling in WebGL2) or a second FFT on the CPU. **Proposal:** add FFT cascades on Ultra and Cinematic for waves shorter than about 3 m only. The physics filters those out over the hull anyway (the hull filter), so the boat and the drawing stay compatible. A WebGL2 build needs float render targets and about 2 × log₂N passes per cascade; it should be measured on a real GPU first. |
 | **Planar reflection** | Yes (High and above) | The water is nearly flat, so one mirrored drawing is exact and works off-screen. Cinematic draws it at full resolution. |
 | **Screen-space reflection** | No | It misses whatever is off-screen (the hills behind the camera, the sky near the horizon) and costs as much as a reduced planar pass in a scene this size. Kept as an option if planar reflection gets too dear in the town. |
-| **Refraction and transparency** | Next | Proposal: copy the opaque scene's colour and depth before the water, then distort the copy by the water's normal and fade it with depth. Clear shallows over sand and mud, murky deep water. High and above. |
+| **Refraction and transparency** | Yes (tranche 2) | Traced to the bed in the shader. The bed's height is the physics' depth grid, so the refracted ray finds it directly and the bed is coloured from its material, absorbed along the path. No screen copy and no extra pass, with no gaps at the screen's edge. It does not show what is under the water but not in the grid (hulls, chains); a screen copy would. |
 | **Fluid simulation** (SPH, shallow-water grid) | No | Too costly for the gameplay it adds. The wake map gives persistence and interaction for a few texture passes. |
 | **Wake map** (render-to-texture) | Yes (Medium and above) | It persists, interacts, drifts on the stream and costs about the same for one boat or thirty. |
 
-## 3. The programme for the rest
+## 4. The programme for the rest
 
-Each tranche is a branch and a draft PR for the owner. Tranches 2 to 4 need no owner input. Tranche 5 needs the
-scenery freeze lifted (§4).
+Each tranche is a branch and a draft PR for the owner. Tranches 3 and 4 need no owner input. Tranche 5 needs the
+scenery freeze lifted (§5).
 
-### Tranche 2: water, the rest (no owner input)
+### Tranche 2: water, the rest (done, §2)
 
-- **Refraction and transparency** (§2), and the colour of shallow water over sand and mud.
-- **Exposed mudflats:** a wet sheen where the falling tide has just uncovered the mud, and drying over the hours after
-  (the tide height is already drawn).
-- **Shoreline:** a swash line that runs up and back with the swell on the open beaches; foam lines along the rocks in
-  Start Bay.
-- **Whitecaps:** the thresholds tuned against Beaufort descriptions, as they look sparse at 16 kn. Foam streaks along
-  the wind at force 5 and above.
-- **Spray:**
-  - airborne spray blown off the crests in strong wind;
-  - splashes where the bow meets a wave, sized by the relative speed;
-  - planing pleasure craft with a raised bow, a flat stern wash and a rooster tail (Squibs do not plane).
-- **The physics feels other boats' wakes:** sample the wake map's heights for each boat (a CPU copy of the trails'
-  Kelvin patterns, as the GPU draws them).
-- **Regional character, checked against the brief:**
-  - Start Bay: swell and whitecaps;
-  - the harbour: ferry wakes that linger, and the tide (done in tranche 1);
-  - Noss to Dittisham: broad reflections in calm water, and the current shown as slick lines and foam strings where
-    it runs fastest.
+Done as planned, with three differences:
+
+- **Refraction** is traced to the bed in the shader, not done with a screen copy (§3).
+- **The physics' copy of the wakes** is the trails' formula run on the boats' and vessels' recorded tracks, rather
+  than a read of the wake map. The two share the formula and the sizes, so they agree.
+- **Added:** the stream's lines on the water, and the fix for a breaking sea from a light air on a strong ebb (§2.4).
 
 ### Tranche 3: light and air (no owner input)
 
@@ -237,7 +356,7 @@ packaged for desktop:
 WebGPURenderer) later, for compute-shader FFT waves and GPU-driven culling, once it is in every browser the owner
 targets.
 
-## 4. What needs the owner
+## 5. What needs the owner
 
 1. **The scenery freeze (#29):** the brief implies lifting it for the landmarks and living scenery (tranches 5 and 6).
    This document does not lift it. The owner's word is needed.

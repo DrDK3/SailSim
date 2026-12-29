@@ -290,7 +290,8 @@ export function samplePrepared(comps: readonly WaveComponent[], p: PreparedWaves
 
 /** The sea's wind-sea inputs from a sea state. */
 export function localFromSea(sea: SeaState | undefined, swellHs: number): LocalWaves {
-  return { seaHs: sea?.hs ?? 0, seaPeakL: sea?.wavelength || 1, swellHs, whitecaps: sea?.whitecaps ?? 0, steepness: sea?.steepness ?? 0 };
+  // The waves as the wind can feed them (SeaState.fed: no breaking sea from a light air over a strong stream).
+  return { seaHs: sea?.fed.hs ?? 0, seaPeakL: sea?.wavelength || 1, swellHs, whitecaps: sea?.fed.whitecaps ?? 0, steepness: sea?.fed.steepness ?? 0 };
 }
 
 /**

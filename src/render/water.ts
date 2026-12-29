@@ -86,6 +86,54 @@ float phaseOf(int i, vec2 xz) { return uComp[i].z * dot(uComp[i].xy, xz - uWaveO
 `;
 const common = SEA_COMMON;
 
+/**
+ * The stream on the water (src/render/streamMap.ts): foam strings along the fastest water, slick lines where it meets
+ * slacker water, a ruffled band along that edge, carried down the stream (a flow map: two phases of one pattern,
+ * each fading as the other takes over). The lines run along the stream: the two nearest of sixteen fixed
+ * directions, blended (a pattern turned to each point's own direction would be torn apart where the stream bends).
+ * Sizes and thresholds E, from photographs of tidal rivers.
+ */
+const STREAM_GLSL = /* glsl */ `
+#ifdef STREAM_MAP
+uniform sampler2D uStream;   // R east, G north (m/s), B shear (1/s)
+uniform vec4 uStreamBox;     // x0, z0, metres, texel (m)
+// Foam strings (x) and slick (y) carried to p, the lines along d; pdx, pdy the pixel's footprint.
+vec2 streamLinesAt(vec2 p, vec2 d, vec2 pdx, vec2 pdy) {
+  vec2 e = vec2(-d.y, d.x);
+  float al = dot(p, d);
+  float ac = dot(p, e);
+  // Strings: thin ridges some 8 m apart, a hundred long and broken; faded to their share of the water when the
+  // pixel is wider than they are.
+  float ridge = 1.0 - abs(2.0 * noise(vec2(al * 0.01, ac * 0.12)) - 1.0);
+  float str = smoothstep(0.95, 0.99, ridge) * smoothstep(0.35, 0.7, noise(vec2(al * 0.025, ac * 0.12) + 5.3));
+  // Bubbles and scum, not a drawn line.
+  str *= 0.35 + 0.65 * smoothstep(0.3, 0.7, noise(p * 1.7 + 2.1));
+  str = mix(str, 0.015, smoothstep(0.2, 1.0, reach(e, pdx, pdy)));
+  // Slicks: smooth bands tens of metres wide and a few hundred long.
+  float sl = smoothstep(0.55, 0.78, noise(vec2(al * 0.004, ac * 0.03) + 11.0));
+  return vec2(str, sl);
+}
+vec2 streamLines(vec2 xz, vec2 flow, vec2 pdx, vec2 pdy) {
+  float k = mod(atan(flow.y, flow.x) / 0.39269908, 16.0);
+  float k0 = floor(k);
+  float fk = k - k0;
+  vec2 d0 = vec2(cos(k0 * 0.39269908), sin(k0 * 0.39269908));
+  vec2 d1 = vec2(cos((k0 + 1.0) * 0.39269908), sin((k0 + 1.0) * 0.39269908));
+  const float T = 20.0;
+  float ph0 = fract(uTime / T);
+  float ph1 = fract(uTime / T + 0.5);
+  float w0 = 1.0 - abs(2.0 * ph0 - 1.0);
+  vec2 a0 = xz - flow * (ph0 * T);
+  vec2 a1 = xz - flow * (ph1 * T) + vec2(37.0, 11.0);
+  // A sharp hand-over between the two directions: an even blend shows both sets of lines, crossing.
+  float wk = smoothstep(0.4, 0.6, fk);
+  vec2 l0 = mix(streamLinesAt(a0, d0, pdx, pdy), streamLinesAt(a0, d1, pdx, pdy), wk);
+  vec2 l1 = mix(streamLinesAt(a1, d0, pdx, pdy), streamLinesAt(a1, d1, pdx, pdy), wk);
+  return mix(l1, l0, w0);
+}
+#endif
+`;
+
 /** The wake map (src/render/wakeMap.ts): foam and slick that persist, wake waves this frame. */
 const WAKE_GLSL = /* glsl */ `
 #ifdef WAKE_MAP
@@ -260,6 +308,7 @@ float noise(vec2 p) {
 // the pixels across them, so at a glancing view the trains running across the line of sight keep their detail
 // while those running along it fade (anisotropic, as texture filtering is). dx, dy: the pixel's steps on the water.
 float reach(vec2 dir, vec2 dx, vec2 dy) { return max(abs(dot(dir, dx)) + abs(dot(dir, dy)), 1e-4); }
+${STREAM_GLSL}
 
 // Wind ripples: short wave trains (0.12 … 3 m) spread about the wind, each with its slope; a train finer than
 // the pixel can show fades out and its slope variance goes into the roughness instead (no shimmer, no tiling).
@@ -354,18 +403,24 @@ vec3 skyLight(vec3 r, float rough) {
 // shores in the owner's photographs: mud and weed inside the harbour, shingle and sand on the open coast).
 vec3 bedColour(vec2 xz, float coarse) {
   float tn = noise(xz * 0.21) * 0.55 + noise(xz * 0.9) * 0.3 + noise(xz * 3.1) * 0.15;
-  vec3 mud = uBedColour * (0.55 + 0.45 * tn);
-  vec2 xw = mat2(0.34, 0.94, -0.94, 0.34) * xz;
-  mud = mix(mud, uBedColour * vec3(0.55, 0.75, 0.35), smoothstep(0.5, 0.8, noise(xw * 0.35 + 9.0) * 0.75 + noise(xw * 1.7) * 0.25) * 0.6);
-  mud = mix(mud, uBedColour * 1.6, step(0.8, tn) * 0.5);
+  // Each of the river's mud and the bay's sand only where it shows (most of the water is one or the other).
+  vec3 mud = vec3(0.0);
+  if (coarse < 1.0) {
+    mud = uBedColour * (0.55 + 0.45 * tn);
+    vec2 xw = mat2(0.34, 0.94, -0.94, 0.34) * xz;
+    mud = mix(mud, uBedColour * vec3(0.55, 0.75, 0.35), smoothstep(0.5, 0.8, noise(xw * 0.35 + 9.0) * 0.75 + noise(xw * 1.7) * 0.25) * 0.6);
+    mud = mix(mud, uBedColour * 1.6, step(0.8, tn) * 0.5);
+  }
   vec3 sand = vec3(0.42, 0.37, 0.26) * (0.8 + 0.3 * tn);
 #ifdef WATER_HIGH
-  // Ripples in the sand, crests about 0.6 m apart, wandering; pebbles where the noise runs high.
-  float rip = sin(dot(xz, vec2(0.6, 0.8)) * 10.5 + 2.5 * noise(xz * 0.4));
-  sand *= 0.9 + 0.12 * rip;
-  vec2 xr = mat2(0.8, -0.6, 0.6, 0.8) * xz;
-  float shingle = smoothstep(0.45, 0.8, noise(xr * 0.45 + 3.0) * 0.7 + noise(xr * 2.3) * 0.3);
-  sand = mix(sand, vec3(0.24, 0.22, 0.18) * (0.8 + 0.4 * noise(xr * 9.0)), shingle * 0.55);
+  if (coarse > 0.0) {
+    // Ripples in the sand, crests about 0.6 m apart, wandering; pebbles where the noise runs high.
+    float rip = sin(dot(xz, vec2(0.6, 0.8)) * 10.5 + 2.5 * noise(xz * 0.4));
+    sand *= 0.9 + 0.12 * rip;
+    vec2 xr = mat2(0.8, -0.6, 0.6, 0.8) * xz;
+    float shingle = smoothstep(0.45, 0.8, noise(xr * 0.45 + 3.0) * 0.7 + noise(xr * 2.3) * 0.3);
+    sand = mix(sand, vec3(0.24, 0.22, 0.18) * (0.8 + 0.4 * noise(xr * 9.0)), shingle * 0.55);
+  }
 #endif
   return mix(mud, sand, coarse);
 }
@@ -485,6 +540,25 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
   // A slick: the water a hull has smoothed carries fewer ripples (a glassy lane behind every boat, E).
   strength *= 1.0 - 0.65 * wake.g;
 #endif
+  float streamFoam = 0.0;
+#ifdef STREAM_MAP
+  // The stream: slick lines calm the ripples, its edge (where the speed changes sharply) ruffles them, and foam
+  // strings lie along the fastest water, the more along that edge.
+  vec2 suv = vec2((vPlanar.x - uStreamBox.x) / uStreamBox.z, 1.0 - (vPlanar.y - uStreamBox.y) / uStreamBox.z);
+  vec2 sIn = min(suv, 1.0 - suv);
+  float sEdge = smoothstep(0.0, 0.08, min(sIn.x, sIn.y)) * (1.0 - smoothstep(900.0, 1400.0, dist));
+  vec4 stm = texture2D(uStream, clamp(suv, 0.0, 1.0));
+  vec2 flow = vec2(stm.r, -stm.g);
+  float sp = length(flow);
+  if (sEdge > 0.0 && sp > 0.12) {
+    vec2 ls = streamLines(vPlanar, flow, pdx, pdy);
+    float edgeS = smoothstep(0.002, 0.008, stm.b);
+    float slickS = ls.y * smoothstep(0.12, 0.3, sp) * (0.35 + 0.65 * edgeS) * sEdge;
+    float rip = edgeS * smoothstep(0.35, 0.9, sp) * (1.0 - ls.y) * sEdge;
+    strength *= (1.0 - 0.5 * slickS) * (1.0 + 0.7 * rip);
+    streamFoam = 0.32 * ls.x * smoothstep(0.25, 0.7, sp) * (0.5 + 0.5 * edgeS) * sEdge;
+  }
+#endif
   float rippleLost;
   vec2 g = ripples(vWorld.xz, pdx, pdy, strength, rippleLost);
   n = normalize(n + vec3(-g.x, 0.0, -g.y));
@@ -543,15 +617,18 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
     vec3 sigma = mix(vec3(0.8, 0.5, 0.66), vec3(0.42, 0.16, 0.13), coarse);
     float path = dz * (1.0 + 1.0 / max(-tr.y, 0.25));
     vec3 seen = exp(-sigma * path) * 0.85;
-    vec3 bed = bedColour(bedXZ, coarse) * uLight;
-#ifdef WATER_HIGH
-    // Sunlit shallows: the caustics, fading with depth and under cloud.
-    float sunUp = max(uSunDir.y, 0.0);
-    // Murky river water spreads them out: fainter there than over the sea's sand.
-    if (dz < 5.0 && uGlint * sunUp > 0.0) bed *= 1.0 + 3.0 * caustics(bedXZ) * mix(0.3, 1.0, coarse) * uGlint * sunUp * exp(-dz / 2.0) * smoothstep(0.02, 0.3, dz) * (1.0 - uCloud);
-#endif
     body = mix(body, uShallowBank * uLight, (1.0 - smoothstep(0.5, 5.0, depthHere)) * 0.45 * (1.0 - coarse));
-    body = body * (1.0 - seen) + bed * seen;
+    // The bed only where some of its light comes back (in the river's channel, under some 5 m, none does).
+    if (max(seen.r, max(seen.g, seen.b)) > 0.004) {
+      vec3 bed = bedColour(bedXZ, coarse) * uLight;
+#ifdef WATER_HIGH
+      // Sunlit shallows: the caustics, fading with depth and under cloud.
+      float sunUp = max(uSunDir.y, 0.0);
+      // Murky river water spreads them out: fainter there than over the sea's sand.
+      if (dz < 5.0 && uGlint * sunUp > 0.0) bed *= 1.0 + 3.0 * caustics(bedXZ) * mix(0.3, 1.0, coarse) * uGlint * sunUp * exp(-dz / 2.0) * smoothstep(0.02, 0.3, dz) * (1.0 - uCloud);
+#endif
+      body = body * (1.0 - seen) + bed * seen;
+    }
   } else {
     body = mix(body, uShallowBank * uLight, (1.0 - smoothstep(4.0, 40.0, inWater)) * 0.55);
   }
@@ -621,8 +698,13 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
   vec2 inCell = fract(hp) - 0.5;
   vec2 along = uComp[4].xy;
   vec2 acrossW = vec2(-along.y, along.x);
-  // Broken white water, not a smooth blob: the patch's edge and inside torn by fine noise.
+  // Broken white water, not a smooth blob: the patch's edge and inside torn by fine noise (on the Low water, the
+  // crest foam's noise again, a lookup fewer).
+#ifdef WATER_HIGH
   float lace = noise(vWorld.xz * 1.6 + uComp[4].xy * uTime * 0.4);
+#else
+  float lace = breakup;
+#endif
   // The patch stays inside its cell (one cell is looked at a pixel; a patch running over its edge would be cut
   // square): it grows from 0.15 × 0.36 of a cell to 0.27 × 0.44 as the wind rises.
   float grow = (size - 1.0) / 1.5;
@@ -652,17 +734,21 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
   // The wash at the water's edge: a thin, broken line of foam where waves run up the shore (none on a calm
   // river: it grows with the wave height).
   if (onBed) {
-    float swash = swashShape(swashPhase(vPlanar, f));
-    float wash = (1.0 - smoothstep(0.02, 0.15 + 1.5 * f.r, depthHere)) * step(-0.05, depthHere) * smoothstep(0.03, 0.25, f.r);
-    float lap = noise(vPlanar * 1.4 + vec2(uTime * 0.35, -uTime * 0.2)) + 0.35 * sin(uTime * 1.2 + dot(vPlanar, vec2(0.21, 0.17)));
-    foam = max(foam, wash * (0.6 + 0.4 * swash) * smoothstep(0.45, 0.95, lap));
-    // The swash's front: a line of foam where the run-up's water thins to nothing, up the beach as it rises and
-    // back as it drains, laced on the way down.
     float A = runUp(f);
-    float thin = depthHere + vSwash;
-    float front = (1.0 - smoothstep(0.0, 0.03 + 0.5 * A, thin)) * step(0.0, thin) * smoothstep(0.03, 0.2, f.r);
-    float laceS = noise(vPlanar * 2.3 + vec2(0.0, uTime * 0.15));
-    foam = max(foam, front * mix(0.85, smoothstep(0.35, 0.75, laceS), smoothstep(0.3, 0.6, swash)));
+    // Only near the edge (the wash and the swash's front reach no deeper): the rest of the bed's water pays nothing.
+    bool edge = depthHere < 0.15 + 1.5 * f.r + A && f.r > 0.03;
+    float swash = edge ? swashShape(swashPhase(vPlanar, f)) : 0.5;
+    if (edge) {
+      float wash = (1.0 - smoothstep(0.02, 0.15 + 1.5 * f.r, depthHere)) * step(-0.05, depthHere) * smoothstep(0.03, 0.25, f.r);
+      float lap = noise(vPlanar * 1.4 + vec2(uTime * 0.35, -uTime * 0.2)) + 0.35 * sin(uTime * 1.2 + dot(vPlanar, vec2(0.21, 0.17)));
+      foam = max(foam, wash * (0.6 + 0.4 * swash) * smoothstep(0.45, 0.95, lap));
+      // The swash's front: a line of foam where the run-up's water thins to nothing, up the beach as it rises and
+      // back as it drains, laced on the way down.
+      float thin = depthHere + vSwash;
+      float front = (1.0 - smoothstep(0.0, 0.03 + 0.5 * A, thin)) * step(0.0, thin) * smoothstep(0.03, 0.2, f.r);
+      float laceS = noise(vPlanar * 2.3 + vec2(0.0, uTime * 0.15));
+      foam = max(foam, front * mix(0.85, smoothstep(0.35, 0.75, laceS), smoothstep(0.3, 0.6, swash)));
+    }
 #ifdef WATER_HIGH
     // Against rock (the cliffs and ledges of the coast, boulders, the islets) the waves surge up and fall back white:
     // foam round the rocks' feet, reaching further out with each wave's surge. Grows with the waves: none on a calm
@@ -671,6 +757,7 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
       vec2 suv = (vec2(vPlanar.x, -vPlanar.y) - uSurfBox.xy) / uSurfBox.zw;
       float rockNear = (suv.x > 0.0 && suv.y > 0.0 && suv.x < 1.0 && suv.y < 1.0) ? texture2D(uSurf, suv).r : 0.0;
       if (rockNear > 0.0) {
+        if (!edge) swash = swashShape(swashPhase(vPlanar, f));
         float boil = noise(vPlanar * 0.9 + vec2(uTime * 0.2, 0.0)) * 0.6 + noise(vPlanar * 3.7 - vec2(0.0, uTime * 0.3)) * 0.4;
         float reach = rockNear * (0.55 + 0.45 * swash);
         foam = max(foam, smoothstep(0.1, 0.6, f.r) * smoothstep(0.15, 0.5, reach) * smoothstep(0.7 - 0.55 * reach, 0.92, boil + 0.25 * reach));
@@ -686,6 +773,7 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
   float wBreak = noise(q1 * 1.6) * 0.5 + noise(q2 * 4.1 + 7.0) * 0.3 + noise(q1.yx * 10.3 + 3.0) * 0.2;
   foam = max(foam, 0.8 * wake.r * smoothstep(0.45 - 0.35 * wake.r, 0.9, wBreak + 0.25 * wake.r));
 #endif
+  foam = max(foam, streamFoam);
   col = mix(col, vec3(0.92, 0.95, 0.96) * (0.35 + 0.65 * uLight), foam * (0.3 + 0.7 * near));
   float fog = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
   gl_FragColor = vec4(mix(col, uFogColor, fog), 1.0);
@@ -886,6 +974,24 @@ export class Water {
     if (map) d.WAKE_MAP = 1;
     else delete d.WAKE_MAP;
     this.material.needsUpdate = true;
+  }
+
+  /** The stream map (src/render/streamMap.ts): its lines on the water (the High water only); undefined: none. */
+  setStreamMap(map: { uniforms: { uStream: THREE.IUniform; uStreamBox: THREE.IUniform } } | undefined): void {
+    const u = this.material.uniforms;
+    const d = this.material.defines as Record<string, unknown>;
+    if (map) {
+      u.uStream = map.uniforms.uStream;
+      u.uStreamBox = map.uniforms.uStreamBox;
+    }
+    if (!!d.STREAM_MAP === !!map) return;
+    if (map) d.STREAM_MAP = 1;
+    else delete d.STREAM_MAP;
+    this.material.needsUpdate = true;
+  }
+
+  get streamMapOn(): boolean {
+    return !!(this.material.defines as Record<string, unknown>).STREAM_MAP;
   }
 
   get wakeMapOn(): boolean {

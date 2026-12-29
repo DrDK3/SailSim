@@ -45,7 +45,19 @@ export interface SeaState {
   windAgainstTide: boolean;
   /** The stream is too strong for the peak waves to travel against: they break. */
   blocked: boolean;
+  /**
+   * The waves as the wind can feed them (29 Dec 2026): `hs` takes blocked waves as high as the steepest a wave can
+   * be at the blocking wavelength, however little wind raised them, with whitecaps of 15% at least, so a 5 kn
+   * breeze over a spring ebb in the harbour made a breaking sea of 0.4 m. Here blocked waves are at most
+   * BLOCKED_GAIN times the slack-water waves' height, and in a light air they break as ripples, not white water
+   * (both E). The wave field takes these (the picture, and the boats that feel the waves); the cockpit and the
+   * damage report keep `hs`, as every run recorded before had it.
+   */
+  fed: { hs: number; steepness: number; whitecaps: number };
 }
+
+/** How much higher than at slack water a stream can pile waves before they break (E). */
+export const BLOCKED_GAIN = 2.5;
 
 export interface SeaStateInputs {
   /** Mean wind over the ground (no gusts), where the air moves to (m/s), at real time epochMs. */
@@ -248,7 +260,7 @@ export class SeaStateModel {
     const local = c.n * Math.cos(dirTo) + c.e * Math.sin(dirTo);
     const calm = (fetch: number): SeaState => ({
       hs: 0, tp: 0, wavelength: 0, dirTo, steepness: 0, whitecaps: 0, currentAlong: local, fetch,
-      slack: { hs: 0, wavelength: 0, steepness: 0 }, windAgainstTide: false, blocked: false,
+      slack: { hs: 0, wavelength: 0, steepness: 0 }, windAgainstTide: false, blocked: false, fed: { hs: 0, steepness: 0, whitecaps: 0 },
     });
     if (h <= 0.2 || u < CALM_WIND) return calm(0);
     const ray = this.ray(epochMs, n, e, dirTo);
@@ -301,7 +313,17 @@ export class SeaStateModel {
     // depth limits the waves they break, white water in proportion to how far they exceed it (E). Visual only.
     const surf = h > 0 ? hsFree / (DEPTH_BREAKING * h) - 1 : 0;
     if (surf > 0.05 && hsFree > 0.15) whitecaps = Math.max(whitecaps, Math.min(0.5, 0.1 + 0.4 * surf));
+    // As the wind can feed them (see SeaState.fed).
+    const fedHs = blocked ? Math.min(hs, BLOCKED_GAIN * hsRef) : hs;
+    const fedSteep = fedHs / wavelength;
+    const fedSteepen = refSteep > 0 ? fedSteep / refSteep : 1;
+    // White water from blocking needs a breeze over the water (u, the wind over the stream): from 8 to 14 kn (E).
+    const air = Math.min(1, Math.max(0, (u - 4) / 3));
+    let fedWhite = whitecapFraction(u) * fedSteepen * fedSteepen;
+    if (blocked || fedSteep >= 0.98 * STEEPNESS_MAX) fedWhite = Math.max(fedWhite, 0.15 * air * air * (3 - 2 * air));
+    if (surf > 0.05 && hsFree > 0.15) fedWhite = Math.max(fedWhite, Math.min(0.5, 0.1 + 0.4 * surf));
     return {
+      fed: { hs: fedHs, steepness: fedSteep, whitecaps: Math.min(0.6, fedWhite) },
       hs,
       tp: omega > 0 ? (2 * Math.PI) / omega : gen.tp,
       wavelength,
@@ -336,5 +358,6 @@ function blend(a: SeaState, b: SeaState, f: number): SeaState {
     slack: { hs: l(a.slack.hs, b.slack.hs), wavelength: l(a.slack.wavelength, b.slack.wavelength), steepness: l(a.slack.steepness, b.slack.steepness) },
     windAgainstTide: f < 0.5 ? a.windAgainstTide : b.windAgainstTide,
     blocked: f < 0.5 ? a.blocked : b.blocked,
+    fed: { hs: l(a.fed.hs, b.fed.hs), steepness: l(a.fed.steepness, b.fed.steepness), whitecaps: l(a.fed.whitecaps, b.fed.whitecaps) },
   };
 }

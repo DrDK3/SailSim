@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { G } from '../../src/sim/units';
 import { DEG, buildConditions } from '../../src/sim/index';
-import { SeaStateModel, groupVelocity, jonswap, wavenumber, wavenumberOnCurrent, whitecapFraction, type SeaStateInputs } from '../../src/sim/env/seaState';
+import { BLOCKED_GAIN, SeaStateModel, groupVelocity, jonswap, wavenumber, wavenumberOnCurrent, whitecapFraction, type SeaStateInputs } from '../../src/sim/env/seaState';
 import { loadDartGeo } from './helpers';
 
 const KN = 1852 / 3600;
@@ -109,6 +109,23 @@ describe('wind over tide (open water)', () => {
     const s = openSea(6, -2.5).exact(0, 0, 0);
     expect(s.blocked).toBe(true);
     expect(s.whitecaps).toBeGreaterThanOrEqual(0.15);
+  });
+
+  it('a light air over a strong stream raises no breaking sea where the waves are drawn and felt (29 Dec 2026)', () => {
+    // 5 kn against a 2.5 kn stream over the last 400 m, 800 m from the shore upwind (a harbour): the short waves are blocked, but the
+    // wind gave them little to pile up.
+    const s = new SeaStateModel({ startEpochMs: 0, wind: () => ({ n: 2.6, e: 0 }), current: (_t, n) => ({ n: n > -400 ? -1.3 : 0, e: 0 }), depth: (_t, n) => (n > -800 ? 10 : -1) }).exact(0, 0, 0);
+    expect(s.blocked).toBe(true);
+    expect(s.fed.hs).toBeLessThanOrEqual(BLOCKED_GAIN * s.slack.hs + 1e-9);
+    expect(s.fed.whitecaps).toBeLessThan(0.01);
+    expect(s.fed.steepness).toBeCloseTo(s.fed.hs / s.wavelength, 12);
+    // The height the cockpit and damage report use is kept, as recorded runs had it.
+    expect(s.hs).toBeGreaterThan(s.fed.hs);
+    expect(s.whitecaps).toBeGreaterThanOrEqual(0.15);
+    // A fresh breeze against a strong stream still breaks white; unblocked waves are as they were.
+    expect(openSea(6, -2.5).exact(0, 0, 0).fed.whitecaps).toBeGreaterThanOrEqual(0.15);
+    const free = openSea(8, -1).exact(0, 0, 0);
+    expect(free.fed).toEqual({ hs: free.hs, steepness: free.steepness, whitecaps: free.whitecaps });
   });
 
   it('never steeper than the breaking limit', () => {
