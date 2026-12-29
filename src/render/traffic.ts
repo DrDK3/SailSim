@@ -9,7 +9,7 @@ import { droopFlag, flagDroop, flagYaw, yawOnStaff } from './vane';
 import { flagSwing, trueWindAt, type WindAt } from './flagMotion';
 import { Exhaust } from './railway';
 import { longAxisDeg } from './landmarks';
-import { WakeTrail, type SeaUniforms, type TrailHull } from './boatWater';
+import { SprayPool, WakeTrail, type SeaUniforms, type TrailHull } from './boatWater';
 import type { WakeMap } from './wakeMap';
 import { easeRide, orientBoat, rideWaves, type WaveRide } from './frames';
 
@@ -1116,12 +1116,32 @@ export function trailHull(s: Pick<VesselState, 'kind' | 'length' | 'beam'>): Tra
   };
 }
 
+/**
+ * A powerboat's running trim (rad, bow up) and dynamic lift (m) by her speed (m/s): little at slow speed, the bow
+ * highest over the hump (Froude number about 0.5) as she climbs her own bow wave, settling to a few degrees once she
+ * planes (from about 0.9). A RIB planes at sea speed; a motor cruiser is semi-planing (E: angles from planing-hull
+ * practice, about 3 to 6 degrees). Displacement craft: none.
+ */
+export function planingTrim(kind: VesselKind, speed: number, length: number): { trim: number; lift: number; planing: number } {
+  const hull = kind === 'rib' ? { hump: 5.5, plane: 3.5 } : kind === 'motor-cruiser' ? { hump: 4.5, plane: 3 } : undefined;
+  if (!hull || speed <= 0) return { trim: 0, lift: 0, planing: 0 };
+  const fn = speed / Math.sqrt(9.80665 * Math.max(1, length));
+  const t = Math.min(1, Math.max(0, (fn - 0.55) / 0.4));
+  const p = t * t * (3 - 2 * t);
+  // Up to the hump's peak, rising; past it, settling from the hump's trim to the planing trim.
+  const u = Math.min(1, Math.max(0, (fn - 0.5) / 0.45));
+  const deg = fn < 0.5 ? hull.hump * Math.exp(-(((fn - 0.5) / 0.2) ** 2)) : hull.hump + (hull.plane - hull.hump) * u * u * (3 - 2 * u);
+  return { trim: (deg * Math.PI) / 180, lift: 0.03 * length * p, planing: p };
+}
+
 export class TrafficView {
   readonly group = new THREE.Group();
   private readonly entries = new Map<string, Entry>();
   private day = 1;
   /** The paddle steamer's coal smoke. */
   private readonly smoke = new Exhaust();
+  /** Spray from planing boats: a RIB's rooster tail and the sheets off her bow, a motor cruiser's bow spray. */
+  private readonly spray = new SprayPool(700, { opacity: 0.6, drag: 1.2, name: 'traffic-spray', seed: 23 });
   private lastTime?: number;
   /** The Higher Ferry's two cables, slip to slip (set by the Dart scene): the route ends and the ground. */
   private cableRoutes = new Map<string, { a: [number, number]; b: [number, number] }>();
@@ -1133,6 +1153,7 @@ export class TrafficView {
   constructor() {
     this.group.name = 'traffic';
     this.group.add(this.smoke.group);
+    this.group.add(this.spray.points);
   }
 
   /**
@@ -1239,7 +1260,57 @@ export class TrafficView {
   }
 
   /** Daylight 0 (night) … 1 (day): navigation lights come on at dusk. */
+  private sprayDt = 0;
+  private readonly windTo = new THREE.Vector2();
+
+  /** Point size scale for the drawing buffer's height (pixels), for the spray. */
+  setSprayViewport(heightPx: number, fovDeg: number): void {
+    this.spray.setViewport(heightPx, fovDeg);
+  }
+
+  /**
+   * A planing boat's spray this frame (`planing` 0 … 1, planingTrim): a RIB throws a rooster tail up astern and
+   * sheets of spray off her bow either side; a motor cruiser the bow sheets alone. Only within 500 m of the eye.
+   */
+  private planingSpray(s: VesselState, hdg: number, bob: number, planing: number, camera: THREE.Camera): void {
+    const dx = s.e - camera.position.x;
+    const dz = -s.n - camera.position.z;
+    if (dx * dx + dz * dz > 500 * 500) return;
+    const fx = Math.sin(hdg);
+    const fz = -Math.cos(hdg);
+    const vx = fx * s.sog;
+    const vz = fz * s.sog;
+    const rnd = () => this.spray.rnd();
+    const n = (rate: number) => {
+      const want = rate * this.sprayDt;
+      return Math.floor(want) + (rnd() < want - Math.floor(want) ? 1 : 0);
+    };
+    if (s.kind === 'rib') {
+      // The rooster tail: up and astern from the transom, a couple of metres high at sea speed.
+      const sx = s.e - fx * s.length * 0.5;
+      const sz = -s.n - fz * s.length * 0.5;
+      for (let k = n(140 * planing); k > 0; k--) {
+        this.spray.emit(sx + (rnd() - 0.5) * 0.6, bob + 0.05, sz + (rnd() - 0.5) * 0.6,
+          vx * (0.35 + 0.2 * rnd()) + (rnd() - 0.5) * 0.8, (2.5 + 2.0 * rnd()) * planing, vz * (0.35 + 0.2 * rnd()) + (rnd() - 0.5) * 0.8,
+          0.8 + 0.5 * rnd(), 0.12 + 0.18 * rnd());
+      }
+    }
+    // The bow sheets: out either side from about a third of her length aft of the stem.
+    const bx = s.e + fx * s.length * 0.2;
+    const bz = -s.n + fz * s.length * 0.2;
+    for (let k = n((s.kind === 'rib' ? 90 : 60) * planing); k > 0; k--) {
+      const side = rnd() < 0.5 ? -1 : 1;
+      const ox = -fz * side;
+      const oz = fx * side;
+      const out = 1.8 + 1.6 * rnd();
+      this.spray.emit(bx + ox * s.beam * 0.5, bob + 0.1, bz + oz * s.beam * 0.5,
+        vx * 0.7 + ox * out, 1.0 + 1.2 * rnd(), vz * 0.7 + oz * out,
+        0.5 + 0.3 * rnd(), 0.06 + 0.08 * rnd());
+    }
+  }
+
   setDaylight(day: number): void {
+    this.spray.setLight(0.3 + 0.7 * day);
     this.day = day;
   }
 
@@ -1280,6 +1351,8 @@ export class TrafficView {
   update(states: VesselState[], time: number, camera: THREE.Camera, showLabels: boolean, wind?: { fromDir: number; speed: number; at?: WindAt }, waterLevel = 0): void {
     const stamp = time;
     const lit = this.day < 0.35;
+    this.sprayDt = this.lastTime === undefined ? 0 : Math.min(0.25, Math.max(0, time - this.lastTime));
+    if (wind) this.windTo.set(Math.sin(wind.fromDir + Math.PI) * wind.speed, -Math.cos(wind.fromDir + Math.PI) * wind.speed);
     for (const s of states) {
       let e = this.entries.get(s.id);
       if (!e) {
@@ -1297,7 +1370,9 @@ export class TrafficView {
         e.rideStarted = true;
         bob = e.ride.heave;
       }
-      e.root.position.set(s.e, bob, -s.n);
+      // A powerboat at speed runs bow up and rises on her planing surface.
+      const trim = planingTrim(s.kind, s.sog, s.length);
+      e.root.position.set(s.e, bob + trim.lift, -s.n);
       // A cable ferry is double-ended and never turns: her cabin stays on the same side whichever way she crosses.
       let hdg = s.heading;
       if (s.kind === 'floating-bridge') {
@@ -1305,8 +1380,10 @@ export class TrafficView {
         hdg = r ? Math.atan2(r.b[0] - r.a[0], r.b[1] - r.a[1]) : ((s.heading % Math.PI) + Math.PI) % Math.PI;
         this.updateCables(s, waterLevel);
       }
-      if (wh && e.rideStarted && s.kind !== 'floating-bridge') orientBoat(e.root, hdg, e.ride.roll, e.ride.pitch);
+      if (wh && e.rideStarted && s.kind !== 'floating-bridge') orientBoat(e.root, hdg, e.ride.roll, e.ride.pitch + trim.trim);
+      else if (trim.trim > 0) orientBoat(e.root, hdg, 0.012 * Math.sin(time * 1.1 + s.e), 0.01 * Math.sin(time * 0.9 + s.n) + trim.trim);
       else e.root.rotation.set(0.01 * Math.sin(time * 0.9 + s.n), -hdg, 0.012 * Math.sin(time * 1.1 + s.e));
+      if (trim.planing > 0.25 && this.sprayDt > 0) this.planingSpray(s, hdg, bob, trim.planing, camera);
       for (const r of e.ramps) {
         // Down onto the slip (tilted below the deck) when loading; raised for the crossing.
         const end = r.name === 'ramp-bow' ? -1 : 1;
@@ -1362,6 +1439,7 @@ export class TrafficView {
       }
       if (e.label) e.label.visible = showLabels && e.root.position.distanceTo(camera.position) < LABEL_RANGE_M;
     }
+    this.spray.step(this.sprayDt, this.windTo.x, this.windTo.y, -1);
     // Vessels out of sight this frame: their trails start afresh when they are seen again.
     for (const e of this.entries.values()) if (e.seen !== stamp && e.trail) e.trail.clear();
     // The paddle steamer smokes from her funnel: thickly under way, a wisp alongside; it drifts downwind.

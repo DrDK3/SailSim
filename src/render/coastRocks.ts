@@ -235,3 +235,64 @@ export function buildCoastRocks(rocks: CoastRocks, o: CoastRockOptions): THREE.G
   }
   return group;
 }
+
+/** Where the waves break white against rock, for the water: 1 at a rock's foot, 0 beyond about 10 m from it. */
+export interface SurfMask {
+  /** Rows by northing, columns by easting, from (e0, n0), `cell` metres apart. */
+  e0: number;
+  n0: number;
+  cell: number;
+  nx: number;
+  ny: number;
+  values: Uint8Array;
+}
+
+/**
+ * The surf mask for the rocky coast, its boulders and the islets off the mouth (outline rings, local e, n): discs
+ * stamped along each rock's foot, a little seaward of it, wider at a cliff than a ledge (E, for the eye).
+ */
+export function surfMask(rocks: CoastRocks, islets: readonly { ring: readonly [number, number][] }[], cell = 3): SurfMask | undefined {
+  const stamps: [number, number, number][] = [];
+  // The feet stand at ROCK_FOOT_ODN, often a few metres back from the water: the discs reach past it.
+  for (const run of rocks.runs) for (const s of run) stamps.push([s.e - s.ue * 3, s.n - s.un * 3, s.cliff ? 10 : 7]);
+  for (const b of rocks.boulders) stamps.push([b.e, b.n, b.size * 0.5 + 3.5]);
+  for (const o of islets) {
+    const r = o.ring;
+    for (let i = 0; i < r.length; i++) {
+      const [ea, na] = r[i]!;
+      const [eb, nb] = r[(i + 1) % r.length]!;
+      const steps = Math.max(1, Math.ceil(Math.hypot(eb - ea, nb - na) / 2));
+      for (let k = 0; k < steps; k++) stamps.push([ea + ((eb - ea) * k) / steps, na + ((nb - na) * k) / steps, 6]);
+    }
+  }
+  if (!stamps.length) return undefined;
+  let eMin = Infinity, eMax = -Infinity, nMin = Infinity, nMax = -Infinity;
+  for (const [e, n, r] of stamps) {
+    eMin = Math.min(eMin, e - r);
+    eMax = Math.max(eMax, e + r);
+    nMin = Math.min(nMin, n - r);
+    nMax = Math.max(nMax, n + r);
+  }
+  const e0 = Math.floor(eMin / cell) * cell - cell;
+  const n0 = Math.floor(nMin / cell) * cell - cell;
+  const nx = Math.ceil((eMax - e0) / cell) + 2;
+  const ny = Math.ceil((nMax - n0) / cell) + 2;
+  const values = new Uint8Array(nx * ny);
+  for (const [e, n, r] of stamps) {
+    const i0 = Math.max(0, Math.floor((e - r - e0) / cell));
+    const i1 = Math.min(nx - 1, Math.ceil((e + r - e0) / cell));
+    const j0 = Math.max(0, Math.floor((n - r - n0) / cell));
+    const j1 = Math.min(ny - 1, Math.ceil((n + r - n0) / cell));
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(e0 + (i + 0.5) * cell - e, n0 + (j + 0.5) * cell - n);
+        if (d >= r) continue;
+        const t = Math.min(1, Math.max(0, (d - 0.45 * r) / (0.55 * r)));
+        const v = Math.round(255 * (1 - t * t * (3 - 2 * t)));
+        const k = j * nx + i;
+        if (v > values[k]!) values[k] = v;
+      }
+    }
+  }
+  return { e0, n0, cell, nx, ny, values };
+}

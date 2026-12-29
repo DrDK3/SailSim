@@ -21,7 +21,7 @@ import { MOSAIQUE, SHIP_BUOYS, mooredBerth } from '../sim/env/shipBuoys';
 import { buildIslets } from './islets';
 import { DAYMARK, buildDaymark } from './daymark';
 import { BayardsLightView, KingswearLightView } from './kingswearLight';
-import { buildCoastRocks } from './coastRocks';
+import { buildCoastRocks, surfMask, type SurfMask } from './coastRocks';
 import { coastRockCover, coastRocks, openCoast } from '../sim/env/coastRocks';
 import { BAYARDS_COVE_LIGHT, kingswearLightLocal, kingswearRockTop, lightLocal } from '../sim/env/shoreLights';
 import { isletOutlines } from '../sim/env/islets';
@@ -51,6 +51,12 @@ import type { SeaUniforms } from './boatWater';
  */
 const CHUNK = 64;
 const FAR_LOD_M = 1400;
+/**
+ * Where the bed turns from the harbour's mud to the open coast's sand and shingle, and the water clears (northings,
+ * m): from just seaward of the castles (Dartmouth Castle stands at n −637) to fully past the mouth. E, from the
+ * owner's photographs and the charts' seabed notes (S, Sh outside; M inside).
+ */
+export const SEAWARD_BED = { fromN: -760, fullN: -1150 };
 const SUBMERGED_ODN = -3.6; // chunks entirely below this never show (below the lowest tides)
 const FIXED_DECK_ODN = 3.0; // E: deck level of fixed jetties and quays
 const LABEL_RANGE_M = 1600;
@@ -84,6 +90,13 @@ export interface WaterMask {
 
 export interface DartUpdate {
   waterLevel: number;
+  /**
+   * The tide 1, 2, … 6 hours ago (m ODN): the foreshore the falling tide has just uncovered is wet and dries over the
+   * hours after. Without it, only the water's edge is wet.
+   */
+  tideHistory?: number[];
+  /** The waves' run-up above the tide at the shore near the camera (m): the beach is wet to its top. */
+  runUp?: number;
   epochMs: number;
   time: number;
   camera: THREE.Camera;
@@ -140,6 +153,18 @@ export class DartScene {
   private readonly berths: readonly Berth[] = [];
   private readonly buoys?: THREE.InstancedMesh;
   private readonly traffic = new TrafficView();
+  /** The tide now and over the last six hours, and the seaward line, for the foreshore's wetness (terrainDetail). */
+  private readonly foreshore = {
+    uTideNow: { value: 0 },
+    uRunUp: { value: 0 },
+    uTideAgo1: { value: new THREE.Vector3() },
+    uTideAgo2: { value: new THREE.Vector3() },
+    uSeawardT: { value: new THREE.Vector2(SEAWARD_BED.fromN, SEAWARD_BED.fullN) },
+  };
+  /** Where the waves break white against the rocks, for the water (built with the mouth). */
+  surf?: SurfMask;
+  /** Where the bed turns from mud to sand and shingle, for the water (SEAWARD_BED). */
+  readonly seaward = SEAWARD_BED;
 
   /** The wake map the vessels trail into, and the sea's uniforms (src/render/wakeMap.ts); undefined: their flat Vs. */
   setWakeMap(map: WakeMap | undefined, sea: SeaUniforms | undefined): void {
@@ -405,7 +430,7 @@ export class DartScene {
       tex.needsUpdate = true;
       // The satellite colours already contain sunlight: scale the albedo down so the scene's lights don't double it.
       material = new THREE.MeshStandardMaterial({ map: tex, color: 0x8a8a8a, roughness: 1, metalness: 0, envMapIntensity: 0.25 });
-      terrainDetail(material as THREE.MeshStandardMaterial, this.waterMask);
+      terrainDetail(material as THREE.MeshStandardMaterial, this.waterMask, this.foreshore);
       this.terrainMaterial = material;
     } else {
       material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
@@ -929,6 +954,11 @@ export class DartScene {
     this.lightLetters = on;
   }
 
+  /** Point size scale for the drawing buffer's height (pixels), for the boats' spray. */
+  setSprayViewport(heightPx: number, fovDeg: number): void {
+    this.traffic.setSprayViewport(heightPx, fovDeg);
+  }
+
   setDaylight(day: number): void {
     this.traffic.setDaylight(day);
     this.street?.setDaylight(day);
@@ -1137,6 +1167,7 @@ export class DartScene {
     this.coastBare = (e, n) => onRock(e, n) || open(e, n);
     const outlines = isletOutlines();
     this.fixed.add(buildIslets(outlines));
+    this.surf = surfMask(rocks, outlines);
     const labelled = new Set(['Mew Stone', 'Eastern Black Rock', 'Western Blackstone', 'Shag Stone']);
     const done = new Set<string>();
     for (const o of outlines) {
@@ -1210,6 +1241,12 @@ export class DartScene {
 
   update(u: DartUpdate): void {
     this.fixed.position.y = -u.waterLevel;
+    const h = u.tideHistory;
+    const ago = (k: number) => h?.[k] ?? u.waterLevel;
+    this.foreshore.uTideNow.value = u.waterLevel;
+    this.foreshore.uRunUp.value = u.runUp ?? 0;
+    this.foreshore.uTideAgo1.value.set(ago(0), ago(1), ago(2));
+    this.foreshore.uTideAgo2.value.set(ago(3), ago(4), ago(5));
     this.pontoons?.update(u.waterLevel);
     this.boatfloat?.update(u.waterLevel);
     // Flags and vanes ashore and moored: the true wind where each one is.
@@ -1568,10 +1605,15 @@ function drapePixels(img: TexImageSource): Uint8ClampedArray | undefined {
  * rock where the slope is steep (the cliffs at the entrance), and mud and shingle below high water, which the
  * picture taken at an unknown tide shows as water or weed. Illustrative (E).
  */
-function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask): void {
+export function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask, foreshore?: Record<'uTideNow' | 'uRunUp' | 'uTideAgo1' | 'uTideAgo2' | 'uSeawardT', THREE.IUniform>): void {
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uMask = { value: mask?.texture ?? null };
     shader.uniforms.uMaskBox = { value: mask?.box ?? new THREE.Vector4(0, 0, 0, 0) };
+    shader.uniforms.uTideNow = foreshore?.uTideNow ?? { value: -99 };
+    shader.uniforms.uRunUp = foreshore?.uRunUp ?? { value: 0 };
+    shader.uniforms.uTideAgo1 = foreshore?.uTideAgo1 ?? { value: new THREE.Vector3(-99, -99, -99) };
+    shader.uniforms.uTideAgo2 = foreshore?.uTideAgo2 ?? { value: new THREE.Vector3(-99, -99, -99) };
+    shader.uniforms.uSeawardT = foreshore?.uSeawardT ?? { value: new THREE.Vector2(0, 0) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGround;\nvarying float vUpright;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = transformed;\nvUpright = objectNormal.y;');
@@ -1583,6 +1625,25 @@ function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask): void {
         varying float vUpright;
         uniform sampler2D uMask;
         uniform vec4 uMaskBox;
+        uniform float uTideNow;     // the tide now (m ODN)
+        uniform float uRunUp;       // the waves' run-up above it (m)
+        uniform vec3 uTideAgo1;     // 1, 2, 3 hours ago
+        uniform vec3 uTideAgo2;     // 4, 5, 6 hours ago
+        uniform vec2 uSeawardT;     // northings where the foreshore turns from mud to sand and shingle
+        // Hours since the tide last stood at height y (0 under water now; 99 if not in the last six hours), between
+        // the hourly levels.
+        float tStep(float y, float a, float b, float k) { return (b >= y && a < y) ? k + (y - a) / max(b - a, 1e-4) : 99.0; }
+        float hoursDry(float y) {
+          if (y <= uTideNow) return 0.0;
+          // Back through the hours: the first in which the tide was at or above y.
+          float h = tStep(y, uTideNow, uTideAgo1.x, 0.0);
+          if (h >= 99.0) h = tStep(y, uTideAgo1.x, uTideAgo1.y, 1.0);
+          if (h >= 99.0) h = tStep(y, uTideAgo1.y, uTideAgo1.z, 2.0);
+          if (h >= 99.0) h = tStep(y, uTideAgo1.z, uTideAgo2.x, 3.0);
+          if (h >= 99.0) h = tStep(y, uTideAgo2.x, uTideAgo2.y, 4.0);
+          if (h >= 99.0) h = tStep(y, uTideAgo2.y, uTideAgo2.z, 5.0);
+          return h;
+        }
         float tHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float tNoise(vec2 p) {
           vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
@@ -1595,6 +1656,21 @@ function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask): void {
         `#include <normal_fragment_maps>
         // Grass tussocks and bare rock where it is steep.
         ${bumpBlock('tNoise(vGround.xz * 1.6) * 0.55 + tNoise(vGround.xz * 5.5) * 0.3 + smoothstep(0.8, 0.58, vUpright) * tNoise(vGround.xz * 0.7 + vGround.y) * 1.5', 1.2, 30, 260)}`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, mix(0.3, 0.42, coarseT), tWet);
+        roughnessFactor = mix(roughnessFactor, 0.05, tPool);`,
+      )
+      .replace(
+        '#include <lights_fragment_maps>',
+        `#include <lights_fragment_maps>
+        #if defined( RE_IndirectSpecular )
+        // The ground's sky reflection is kept faint (envMapIntensity 0.25); a film of water shows more of it, and a
+        // pool about all of it, like the river (E, by eye against the water beside it).
+        radiance *= mix(1.0 + 2.5 * tWet, 16.0, tPool);
+        #endif`,
       )
       .replace(
         '#include <map_fragment>',
@@ -1630,12 +1706,28 @@ function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask): void {
         float lichen = smoothstep(0.55, 0.8, tNoise(vGround.xz * 0.9 + vGround.y * 0.6));
         vec3 rockCol = mix(vec3(0.075, 0.07, 0.058), vec3(0.2, 0.165, 0.075), lichen * 0.55) * (0.7 + 0.6 * tn);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * rockCol, rock * 0.85);
-        // The foreshore (near tidal water only, not low ground inland): weed-dark rock and mud, wetter and darker
-        // towards the water, with a little paler shingle.
+        // The foreshore (near tidal water only, not low ground inland): weed-dark rock and mud with a little paler
+        // shingle; darker where wet, below.
         float mud = smoothstep(2.6, 1.6, vGround.y) * smoothstep(-4.0, -2.5, vGround.y) * tidal;
         vec3 shore = mix(vec3(0.058, 0.05, 0.036), vec3(0.05, 0.052, 0.024), smoothstep(0.4, 0.7, tn));
-        shore = mix(shore, vec3(0.15, 0.135, 0.1), step(0.78, tn) * 0.6) * (0.65 + 0.35 * smoothstep(-2.5, 1.5, vGround.y));
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * shore * (0.8 + 0.4 * tn), mud * 0.85);`,
+        shore = mix(shore, vec3(0.15, 0.135, 0.1), step(0.78, tn) * 0.6);
+        // On the open coast (seaward of the castles) the foreshore is sand and shingle, not mud.
+        float coarseT = uSeawardT.x == uSeawardT.y ? 0.0 : 1.0 - smoothstep(uSeawardT.y, uSeawardT.x, -vGround.z);
+        vec3 beach = mix(vec3(0.21, 0.185, 0.135), vec3(0.15, 0.14, 0.12), smoothstep(0.45, 0.75, tn));
+        shore = mix(shore, beach, coarseT);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * shore * (0.8 + 0.4 * tn), mud * 0.85);
+        // Wet where the tide has been: at the water's edge, and where the falling tide has uncovered the ground, drying
+        // over the hours after (mud holds its water for hours, sand drains in about one, E). Wet ground is darker and
+        // glossier; on flat mud the water stands in pools that mirror the sky.
+        float hd = hoursDry(vGround.y);
+        float tWet = (vGround.y < uTideNow + 0.06 + uRunUp ? 1.0 : exp(-hd / mix(3.0, 1.0, coarseT))) * tidal * (1.0 - 0.6 * steep);
+        vec2 tq = mat2(0.8, -0.6, 0.6, 0.8) * vGround.xz;
+        float tPool = smoothstep(0.58, 0.72, tNoise(tq * 0.12) * 0.7 + tNoise(tq * 0.6) * 0.3) * smoothstep(0.985, 0.998, vUpright)
+          * smoothstep(0.3, 0.7, tWet) * (1.0 - coarseT) * mud;
+        // The foreshore's colours above were matched by eye to the owner's photographs with a fixed darkening towards
+        // the water (×0.65 at −2.5 m to ×1 at +1.5 m ODN): wet ground keeps that ×0.65, dried mud lightens past the old
+        // top (dry mud reflects about twice the light of wet, E). Other ground the tide covers darkens a little less.
+        diffuseColor.rgb *= mix(1.0, mix(1.25, 0.65, tWet), mud) * mix(1.0, 0.7, tWet * (1.0 - mud)) * mix(1.0, 0.85, tPool);`,
       );
   };
 }

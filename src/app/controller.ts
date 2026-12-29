@@ -1418,6 +1418,18 @@ export class SimController {
 
   /** The teaching overlay: the lesson's parts during a lesson, else all of them when switched on (or none). */
   /** Gust outlines: when chosen in Settings, and in a race only if also chosen for races. */
+  /** The tide 1 … 6 hours before now (m ODN), for the foreshore's wetness; worked out again each minute of sim time. */
+  private tideHistory(sim: Simulation): number[] | undefined {
+    const level = sim.env.waterLevel;
+    if (!level) return undefined;
+    const minute = Math.floor(sim.time / 60);
+    if (this.tideHist && this.tideHist.sim === sim && this.tideHist.minute === minute) return this.tideHist.levels;
+    const levels = [1, 2, 3, 4, 5, 6].map((h) => level(sim.time - h * 3600));
+    this.tideHist = { sim, minute, levels };
+    return levels;
+  }
+  private tideHist?: { sim: Simulation; minute: number; levels: number[] };
+
   private applyGustOutlines(): void {
     if (this.view) this.view.gustOutlines.visible = this.prefs.gustOutlines && (!this.race || this.prefs.gustOutlinesInRaces);
   }
@@ -2436,6 +2448,7 @@ export class SimController {
       dart: this.dartScene
         ? {
             waterLevel: sim.waterLevel(),
+            tideHistory: this.tideHistory(sim),
             epochMs: (sim.env.startEpochMs ?? Date.parse(this.scenario.conditions.startTime)) + sim.time * 1000,
             stream: (n, e) => sim.env.current(sim.time, n, e),
             traffic: this.traffic,

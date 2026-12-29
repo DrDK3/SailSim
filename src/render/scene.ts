@@ -19,7 +19,7 @@ import type { WaveField } from '../sim/env/waves';
 import { PlanarReflection } from './reflection';
 import { PostPipeline } from './post';
 import { WakeMap } from './wakeMap';
-import { WakeTrail, HullFoam, BowSpray } from './boatWater';
+import { WakeTrail, HullFoam, BowSpray, Spindrift } from './boatWater';
 import { SUN_THROUGH, VIEWPORT } from './materialFx';
 import { DEFAULT_CAMERA_MOTION, loadGraphics, pixelRatioFor, saveGraphics, type GraphicsSettings } from './graphics';
 import { ForceArrows } from './arrows';
@@ -223,6 +223,8 @@ export class SceneView {
   private readonly wake: WakeTrail;
   private readonly hullFoam: HullFoam;
   private readonly spray: BowSpray;
+  /** Spray torn off the crests from force 6. */
+  private readonly spindrift = new Spindrift();
   /** The bow's height last frame (m) and how fast it is moving (m/s, < 0 falling): spray and the slap's sound. */
   private bowY = NaN;
   bowDrop = 0;
@@ -418,7 +420,7 @@ export class SceneView {
     this.wake = new WakeTrail(this.water.seaUniforms);
     this.hullFoam = new HullFoam(this.water.seaUniforms);
     this.spray = new BowSpray();
-    this.scene.add(this.wake.mesh, this.hullFoam.mesh, this.spray.points);
+    this.scene.add(this.wake.mesh, this.hullFoam.mesh, this.spray.points, this.spindrift.points);
 
     this.fleet = new FleetView(params);
     this.fleet.sea = this.water.seaUniforms;
@@ -508,6 +510,12 @@ export class SceneView {
     dart?.setWakeMap(this.wakeMap, this.wakeMap ? this.water.seaUniforms : undefined);
     this.water.setMask(dart?.waterMask);
     this.water.setBed(dart?.bed);
+    this.water.setSeaward(dart?.seaward);
+    this.water.setSurf(dart?.surf);
+    if (dart) {
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      dart.setSprayViewport(size.y, this.camera.fov);
+    }
     this.baseFogDensity = dart ? FOG_DENSITY_DART : FOG_DENSITY;
     this.applyWeather();
   }
@@ -590,6 +598,7 @@ export class SceneView {
     this.wake.setLight(light);
     this.hullFoam.setLight(light);
     this.spray.setLight(light);
+    this.spindrift.setLight(light);
     this.fleet.setLight(light);
     this.clouds.set(cloud, lowCloud, day, this.sunDir, fog.color, Math.min(1, Math.max(0, (6000 - visibilityM) / 5000)), SUN_COLOUR, warm);
     this.rain.setRate(rainMmH);
@@ -870,6 +879,7 @@ export class SceneView {
     this.reflection.quality = g.water === 'high' ? g.reflections : 'off';
     this.water.setReflection(this.reflection.quality === 'off' ? null : this.reflection.target.texture, this.reflection.matrix);
     this.spray.enabled = g.spray;
+    this.spindrift.enabled = g.spray;
     this.fleet.foamOn = g.hullFoam;
     this.applyWakeMap(g.wakeMap ?? 'off');
     this.applyWeather();
@@ -917,6 +927,8 @@ export class SceneView {
     this.renderer.setSize(size.x, size.y, false);
     this.post?.resize();
     this.spray.setViewport(size.y * this.renderer.getPixelRatio(), this.camera.fov);
+    this.spindrift.setViewport(size.y * this.renderer.getPixelRatio(), this.camera.fov);
+    this.dart?.setSprayViewport(size.y * this.renderer.getPixelRatio(), this.camera.fov);
   }
 
   /**
@@ -987,6 +999,8 @@ export class SceneView {
 
   resize(w: number, h: number): void {
     this.spray.setViewport(h * this.renderer.getPixelRatio(), this.camera.fov);
+    this.spindrift.setViewport(h * this.renderer.getPixelRatio(), this.camera.fov);
+    this.dart?.setSprayViewport(h * this.renderer.getPixelRatio(), this.camera.fov);
     this.renderer.setSize(w, h);
     this.post?.resize();
     this.camera.aspect = w / h;
@@ -1073,6 +1087,8 @@ export class SceneView {
     {
       const to = curr.twdGround + Math.PI;
       this.spray.update(this.boatRoot, curr.stw, this.bowDrop, Math.sin(to) * curr.twsGround, -Math.cos(to) * curr.twsGround, frameDt);
+      if (env?.waves?.field) this.spindrift.update(this.camera, this.water, Math.sin(to) * curr.twsGround, -Math.cos(to) * curr.twsGround, frameDt);
+      else this.spindrift.points.visible = false;
     }
     this.arrows.visible = this.showForces;
     if (this.showForces) this.arrows.update(curr, this.boat.anchors, this.boatRoot.position);
@@ -1093,7 +1109,9 @@ export class SceneView {
     this.clouds.update(this.camera, frameDt, wx, wz);
     this.rain.update(this.camera, frameDt, wx, wz);
     if (this.dart && env?.dart) {
-      this.dart.update({ ...env.dart, windAt: env.dart.windAt ?? env.windAt, camera: this.camera, time });
+      // The waves' run-up near the camera (the water's swash, src/render/water.ts): the beach stays wet to its top.
+      const runUp = env.waves?.field ? 0.4 * this.water.seaAt(this.camera.position.x, this.camera.position.z).hs : 0;
+      this.dart.update({ ...env.dart, windAt: env.dart.windAt ?? env.windAt, camera: this.camera, time, runUp });
       this.water.setWaterLevel(env.dart.waterLevel);
       this.waterLevel = env.dart.waterLevel;
     }
@@ -1185,7 +1203,7 @@ export class SceneView {
 
   /** What only the main view draws: the water itself and what lies on or over it, and the rain. */
   private reflectionHidden(): THREE.Object3D[] {
-    return [this.water.mesh, this.water.farMesh, this.wake.mesh, this.hullFoam.mesh, this.spray.points, this.rain.lines];
+    return [this.water.mesh, this.water.farMesh, this.wake.mesh, this.hullFoam.mesh, this.spray.points, this.spindrift.points, this.rain.lines];
   }
 
   /** Where the sound is heard (the camera, src/render/audio.ts): its position and which way it looks and is up. */

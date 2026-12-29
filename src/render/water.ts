@@ -125,10 +125,42 @@ vec3 seaDisplace(vec3 world) {
 }
 `;
 
+/**
+ * The bed under the water, and the swash at the shore: each wave's run-up over the beach and back (both stages: the
+ * vertices rise with it, so the water's edge moves up a gentle shore; the pixels put foam at its front).
+ */
+const SHORE_GLSL = /* glsl */ `
+uniform sampler2D uBed;      // bed and ground elevation, 8 m grid (0 … 1 over ±12 m ODN): LIDAR near the shore, provisional mid-channel
+uniform vec4 uBedBox;        // e0, n0, width, height (m); width 0 = no bed
+uniform float uWaterLevel;   // the tide (m ODN)
+// Where the bed grid is at xz, or (-1, -1) off it.
+vec2 bedUV(vec2 xz) {
+  if (uBedBox.z <= 0.0) return vec2(-1.0);
+  vec2 buv = (vec2(xz.x, -xz.y) - uBedBox.xy) / uBedBox.zw;
+  return (buv.x > 0.0 && buv.y > 0.0 && buv.x < 1.0 && buv.y < 1.0) ? buv : vec2(-1.0);
+}
+float bedDepthAt(vec2 buv) { return uWaterLevel - (${BED_MIN.toFixed(1)} + texture2D(uBed, buv).r * ${(BED_MAX - BED_MIN).toFixed(1)}); }
+// The run-up over a beach: about 0.4 of the waves' height (Hs) above the still water at its top (E, in the range of
+// the run-up formulas for gentle beaches), once a wave period of the local peak wavelength: the river's chop laps
+// every second or two, the bay's swell surges up the sand every eight or ten. 0 … 1 through a wave: up fast (the
+// broken wave's bore), back slowly. Neighbouring stretches of shore a little out of step.
+float swashPhase(vec2 xz, vec4 f) {
+  float k = 6.2831853 / max(f.g, 2.0);
+  vec2 d = uComp[${WIND_BANDS}].xy;
+  float wobble = sin(dot(xz, vec2(0.013, 0.021))) + sin(dot(xz, vec2(-0.019, 0.011)) + 1.7);
+  return fract((sqrt(9.81 * k) * uTime - 0.3 * k * dot(d, xz - uWaveOrigin)) / 6.2831853 + 0.15 * wobble);
+}
+float swashShape(float ph) { return ph < 0.3 ? smoothstep(0.0, 0.3, ph) : 1.0 - smoothstep(0.3, 1.0, ph); }
+float runUp(vec4 f) { return 0.4 * f.r; }
+`;
+
 const vertex = /* glsl */ `
 ${common}
 ${SEA_DISPLACE}
 ${WAKE_GLSL}
+${SHORE_GLSL}
+// The swash's lift here now (m).
+varying float vSwash;
 varying vec3 vWorld;
 varying vec2 vPlanar;
 // The sea's amplitudes and field at this vertex, for the pixels between (they vary over the 40 m knots, the near
@@ -150,6 +182,19 @@ ${Array.from({ length: AMP_SLOTS }, (_, t) => `  vAmp[${t}] = ${pack4(t)};`).joi
   bool far = dot(position.xz, position.xz) > 2.5e7;
   vFar = far ? 1.0 : 0.0;
   vec3 p = far ? world.xyz : seaDisplaceWith(world.xyz, f, amp);
+  // The swash: at the water's edge and up the beach above it, the surface rises with each wave's run-up and drains
+  // back (a fifth of it below the still level, so the mean edge is where the tide puts it).
+  vSwash = 0.0;
+  vec2 sbuv = far ? vec2(-1.0) : bedUV(world.xz);
+  float A = runUp(f);
+  if (sbuv.x >= 0.0 && A > 0.004) {
+    float depth = bedDepthAt(sbuv);
+    float near = 1.0 - smoothstep(0.0, 0.3 + 1.5 * f.r, depth);
+    if (near > 0.0) {
+      vSwash = A * (swashShape(swashPhase(world.xz, f)) - 0.2) * near;
+      p.y += vSwash;
+    }
+  }
 #ifdef WAKE_MAP
   // The boats' wake waves on top of the sea's.
   vec2 wuv = wakeUV(world.xz);
@@ -164,6 +209,8 @@ ${Array.from({ length: AMP_SLOTS }, (_, t) => `  vAmp[${t}] = ${pack4(t)};`).joi
 const fragment = /* glsl */ `
 ${common}
 ${WAKE_GLSL}
+${SHORE_GLSL}
+varying float vSwash;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uDeep;
@@ -181,10 +228,10 @@ uniform vec2 uWindTo;        // unit xz direction the wind blows towards (the ri
 uniform vec4 uPuffs[16];     // (x, z, radius, strength) in world metres; strength 0 = unused
 uniform sampler2D uMask;     // signed distance to tidal water (m) = (v·255 - 128) / 2, > 0 in the water
 uniform vec4 uMaskBox;       // e0, n0, width, height (m); width 0 = no mask
-uniform sampler2D uBed;      // bed and ground elevation, 8 m grid (0 … 1 over ±12 m ODN): LIDAR near the shore, provisional mid-channel
-uniform vec4 uBedBox;        // e0, n0, width, height (m); width 0 = no bed
-uniform float uWaterLevel;   // the tide (m ODN)
 uniform vec3 uBedColour;
+uniform sampler2D uSurf;     // where the waves break white against rock: 1 at a rock's foot (coastRocks.ts surfMask)
+uniform vec4 uSurfBox;       // e0, n0, width, height (m); width 0 = none
+uniform vec2 uSeaward;       // northings (m) where the bed turns from the river's mud to the sea's sand and shingle; x = y: none
 uniform float uPixelAngle;   // the angle one pixel spans (rad): the pixel's footprint on the water
 #ifdef SKY_ENV
 uniform sampler2D envMap;    // the sky's light (PMREM of the sky without the sun's disc)
@@ -302,6 +349,45 @@ vec3 skyLight(vec3 r, float rough) {
 #endif
 }
 
+// What lies on the bed (a pre-lit colour on the water's own scale, like uBedColour): the river's mud with weed and
+// shingle patches, or towards the sea sand in ripples across the swell, with pebbles (E, for the eye; the Dart's
+// shores in the owner's photographs: mud and weed inside the harbour, shingle and sand on the open coast).
+vec3 bedColour(vec2 xz, float coarse) {
+  float tn = noise(xz * 0.21) * 0.55 + noise(xz * 0.9) * 0.3 + noise(xz * 3.1) * 0.15;
+  vec3 mud = uBedColour * (0.55 + 0.45 * tn);
+  vec2 xw = mat2(0.34, 0.94, -0.94, 0.34) * xz;
+  mud = mix(mud, uBedColour * vec3(0.55, 0.75, 0.35), smoothstep(0.5, 0.8, noise(xw * 0.35 + 9.0) * 0.75 + noise(xw * 1.7) * 0.25) * 0.6);
+  mud = mix(mud, uBedColour * 1.6, step(0.8, tn) * 0.5);
+  vec3 sand = vec3(0.42, 0.37, 0.26) * (0.8 + 0.3 * tn);
+#ifdef WATER_HIGH
+  // Ripples in the sand, crests about 0.6 m apart, wandering; pebbles where the noise runs high.
+  float rip = sin(dot(xz, vec2(0.6, 0.8)) * 10.5 + 2.5 * noise(xz * 0.4));
+  sand *= 0.9 + 0.12 * rip;
+  vec2 xr = mat2(0.8, -0.6, 0.6, 0.8) * xz;
+  float shingle = smoothstep(0.45, 0.8, noise(xr * 0.45 + 3.0) * 0.7 + noise(xr * 2.3) * 0.3);
+  sand = mix(sand, vec3(0.24, 0.22, 0.18) * (0.8 + 0.4 * noise(xr * 9.0)), shingle * 0.55);
+#endif
+  return mix(mud, sand, coarse);
+}
+
+// The sun's light focused by the waves onto a shallow bed: a shimmering net of bright threads (an iterated warp of
+// the bed's coordinates, after the well-known "tileable water caustic" pattern; scale and speed for the eye, E).
+// 0 … about 1.
+float caustics(vec2 xz) {
+  // The pattern repeats every 2π (here about 3 m of bed); its arithmetic wants coordinates of a fixed size.
+  vec2 p = mod(xz * 2.0, 6.2831853) - 250.0;
+  vec2 i = p;
+  float c = 1.0;
+  float t = uTime * 0.5 + 23.0;
+  for (int k = 0; k < 4; k++) {
+    float t2 = t * (1.0 - 3.5 / float(k + 1));
+    i = p + vec2(cos(t2 - i.x) + sin(t2 + i.y), sin(t2 - i.y) + cos(t2 + i.x));
+    c += 1.0 / length(vec2(p.x / (sin(i.x + t2) / 0.005), p.y / (cos(i.y + t2) / 0.005)));
+  }
+  c = 1.17 - pow(c / 4.0, 1.4);
+  return clamp(pow(abs(c), 8.0), 0.0, 1.0);
+}
+
 void main() {
   // Only tidal water and its banks: low ground inland (below the tide but not connected) stays dry.
   // Distance into the water from its edge (m); far out at sea, off the mask.
@@ -315,14 +401,9 @@ void main() {
   }
   // Depth here (m) from the bed grid and the tide; far out of the grid, deep.
   float depthHere = 1e4;
-  bool onBed = false;
-  if (uBedBox.z > 0.0) {
-    vec2 buv = (vec2(vPlanar.x, -vPlanar.y) - uBedBox.xy) / uBedBox.zw;
-    if (buv.x > 0.0 && buv.y > 0.0 && buv.x < 1.0 && buv.y < 1.0) {
-      depthHere = uWaterLevel - (${BED_MIN.toFixed(1)} + texture2D(uBed, buv).r * ${(BED_MAX - BED_MIN).toFixed(1)});
-      onBed = true;
-    }
-  }
+  vec2 buv = bedUV(vPlanar);
+  bool onBed = buv.x >= 0.0;
+  if (onBed) depthHere = bedDepthAt(buv);
   float dist = length(cameraPosition - vWorld);
   // The pixel's footprint on the water (m): along the line of sight (stretched at a glancing view) and across it. From
   // the distance and the view's angle, not from screen derivatives: those are constant over each of the mesh's
@@ -451,10 +532,26 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
   // the longer the light's path through the Dart's green water (about 1.5 m hides it, E), and so less at a
   // glancing view; the shallows' greener water over it.
   if (onBed) {
-    float path = max(depthHere, 0.0) * (1.0 + 2.0 * (1.0 - facing));
-    float seeBed = exp(-path / 1.5);
-    body = mix(body, uShallowBank * uLight, (1.0 - smoothstep(0.5, 5.0, depthHere)) * 0.45);
-    body = mix(body, uBedColour * uLight, seeBed * 0.7);
+    // Seen through the water: the bed where the ray from the eye, bent at the surface (Snell, water 1.33), meets it,
+    // so it shifts and wobbles with the waves; the light absorbed along its path down and back by colour (red
+    // first) and scattered back by the water itself. The river's water is green-brown and hides the bed in about
+    // a metre and a half; the sea's off the beaches is clearer and bluer (E, for the eye).
+    float dz = max(depthHere, 0.0);
+    vec3 tr = refract(-viewDir, n, 0.752);
+    vec2 bedXZ = vPlanar + tr.xz * (dz / max(-tr.y, 0.25));
+    float coarse = uSeaward.x == uSeaward.y ? 0.0 : 1.0 - smoothstep(uSeaward.y, uSeaward.x, -bedXZ.y);
+    vec3 sigma = mix(vec3(0.8, 0.5, 0.66), vec3(0.42, 0.16, 0.13), coarse);
+    float path = dz * (1.0 + 1.0 / max(-tr.y, 0.25));
+    vec3 seen = exp(-sigma * path) * 0.85;
+    vec3 bed = bedColour(bedXZ, coarse) * uLight;
+#ifdef WATER_HIGH
+    // Sunlit shallows: the caustics, fading with depth and under cloud.
+    float sunUp = max(uSunDir.y, 0.0);
+    // Murky river water spreads them out: fainter there than over the sea's sand.
+    if (dz < 5.0 && uGlint * sunUp > 0.0) bed *= 1.0 + 3.0 * caustics(bedXZ) * mix(0.3, 1.0, coarse) * uGlint * sunUp * exp(-dz / 2.0) * smoothstep(0.02, 0.3, dz) * (1.0 - uCloud);
+#endif
+    body = mix(body, uShallowBank * uLight, (1.0 - smoothstep(0.5, 5.0, depthHere)) * 0.45 * (1.0 - coarse));
+    body = body * (1.0 - seen) + bed * seen;
   } else {
     body = mix(body, uShallowBank * uLight, (1.0 - smoothstep(4.0, 40.0, inWater)) * 0.55);
   }
@@ -500,34 +597,86 @@ ${eachWave((i) => `  if (amp[${i}] >= 1e-4) {
   // Only where the waves are long enough to carry a patch that size (longWaves, above): drawn on the river's
   // chop as 5 m patches they were bigger than the waves themselves.
   float crestTop = smoothstep(0.2, 0.7, h / max(f.r * 0.5, 0.02));
-  // Cells about 5 m across drift with the waves; a share of them (the cover) breaks, each for a few seconds in
-  // every fifteen or so, as a patch longer across the wave than along it, brightest on the crests.
+  // Cells about 5 m across drift with the waves; a share of them breaks, each for a few seconds in every fifteen or
+  // so, as a patch longer across the wave than along it, brightest on the crests. The share and the patches' size
+  // from the modelled cover W (Monahan and O'Muircheartaigh's fraction of the sea that is white): drawn, the white
+  // covers about 0.3% of the sea in force 3 ("scattered white horses"), 1.4% in force 4 ("fairly frequent"), 3.5%
+  // in force 5 ("many"), 10% in force 6 ("white foam crests everywhere") and more in force 7: two to four times W
+  // (E, by eye: a low eye sees the crests' faces and few of the troughs between, and the whole patch, breaking and
+  // fading, against the threshold of Monahan's photographs).
+  float pBreak = clamp((sqrt(f.b) - 0.015) * 9.0, 0.0, 1.0);
+  float size = 1.0 + 1.5 * smoothstep(0.004, 0.035, f.b);
   vec2 hp = vWorld.xz * 0.2 - uComp[4].xy * uTime * 1.1;
-  // How many cells one pixel spans: where a patch would be only a few pixels across it twinkles as the waves
-  // move, so the patches fade out there and a soft, even whitening of the same cover takes their place.
-  float cellsPerPx = length(fwidth(vWorld.xz * 0.2));
-  float resolved = 1.0 - smoothstep(0.05, 0.14, cellsPerPx);
+  // A patch stays drawn while a cell spans at least three pixels across the line of sight (to 300-900 m); along it,
+  // where a glancing view squeezes the patch to under a pixel, it is spread over its footprint and dimmed to match
+  // (a filtered patch: a thin white streak far off, as in a photograph, not a flicker). Beyond, a soft whitening of
+  // the same mean takes its place.
+  float resolved = 1.0 - smoothstep(0.08, 0.25, across * 0.2);
   vec2 cellId = floor(hp);
   float r = fract(sin(dot(cellId, vec2(127.1, 311.7))) * 43758.5453);
   float phase = fract(r * 7.13 + uTime * 0.07);
-  // The crest breaks over about a second, and its foam thins and fades over the next few.
-  float alive = smoothstep(0.0, 0.08, phase) * (1.0 - smoothstep(0.14, 0.45, phase));
-  float fresh = mix(1.0, 0.5, smoothstep(0.06, 0.3, phase));
+  // The crest breaks over about a second, and its foam thins and fades over the next several.
+  float alive = smoothstep(0.0, 0.05, phase) * (1.0 - smoothstep(0.2, 0.65, phase));
+  float fresh = mix(1.0, 0.5, smoothstep(0.06, 0.35, phase));
   vec2 inCell = fract(hp) - 0.5;
   vec2 along = uComp[4].xy;
+  vec2 acrossW = vec2(-along.y, along.x);
   // Broken white water, not a smooth blob: the patch's edge and inside torn by fine noise.
   float lace = noise(vWorld.xz * 1.6 + uComp[4].xy * uTime * 0.4);
-  float blob = 1.0 - smoothstep(0.12, 0.3, length(vec2(dot(inCell, along) * 2.0, dot(inCell, vec2(-along.y, along.x)))) + 0.12 * (lace - 0.5));
-  float horse = step(r, cover * 0.9) * alive * fresh * blob * (0.35 + 0.65 * crestTop) * smoothstep(0.25, 0.6, lace * 0.6 + breakup * 0.4);
-  // Far off: the white horses as a faint, slowly varying whitening (their mean cover), with no single patch.
-  float farWhite = cover * 0.22 * smoothstep(0.3, 0.8, noise(vWorld.xz * 0.03 + uComp[4].xy * uTime * 0.02));
-  foam = max(foam, longWaves * mix(farWhite, horse * (0.55 + 0.45 * near) / max(0.3 + 0.7 * near, 1e-3), resolved));
+  // The patch stays inside its cell (one cell is looked at a pixel; a patch running over its edge would be cut
+  // square): it grows from 0.15 × 0.36 of a cell to 0.27 × 0.44 as the wind rises.
+  float grow = (size - 1.0) / 1.5;
+  float ra = 0.15 + 0.12 * grow;
+  float rc = 0.36 + 0.08 * grow;
+  float spread = 0.5 * alongF * 0.2;
+  float cv = dot(vd, along);
+  float ra2 = sqrt(ra * ra + spread * spread * cv * cv);
+  float rc2 = sqrt(rc * rc + spread * spread * (1.0 - cv * cv));
+  float ell = length(vec2(dot(inCell, along) / min(ra2, 0.4), dot(inCell, acrossW) / min(rc2, 0.4))) + 0.2 * (lace - 0.5);
+  float blob = (1.0 - smoothstep(0.55, 1.0, ell)) * (ra * rc) / (ra2 * rc2) * (1.0 - smoothstep(0.42, 0.5, max(abs(inCell.x), abs(inCell.y))));
+  float horse = step(r, pBreak) * alive * fresh * blob * (0.4 + 0.6 * crestTop) * smoothstep(0.2, 0.55, lace * 0.6 + breakup * 0.4);
+  // Far off: the white horses' mean (their share, life and area), slowly varying, with no single patch.
+  float farWhite = pBreak * 0.42 * 0.6 * ra * rc * 3.14 * 1.6 * smoothstep(0.2, 0.8, noise(vWorld.xz * 0.03 + uComp[4].xy * uTime * 0.02));
+  // (The foam is dimmed with distance where it is drawn, below; a white horse stays bright.)
+  float keepWhite = (0.55 + 0.45 * near) / max(0.3 + 0.7 * near, 1e-3);
+  foam = max(foam, longWaves * mix(farWhite, horse * keepWhite, resolved));
+  // Force 5 and up: the foam of broken crests drawn out downwind in streaks, long and narrow, more of them as the
+  // wind rises ("foam blown in streaks" from force 7); each a little lace of white, not a line.
+  float streakAmt = smoothstep(0.008, 0.05, f.b) * longWaves;
+  if (streakAmt > 0.0) {
+    vec2 sq = vec2(dot(vWorld.xz, along) * 0.025, dot(vWorld.xz, acrossW) * 0.9) - vec2(uTime * 0.05, 0.0);
+    float sl = noise(sq) * 0.7 + noise(sq * vec2(2.0, 3.1) + 5.0) * 0.3;
+    float streak = smoothstep(0.82 - 0.14 * streakAmt, 0.95, sl) * smoothstep(0.3, 0.7, lace);
+    foam = max(foam, streakAmt * 0.7 * streak * mix(0.35, 1.0, resolved));
+  }
   // The wash at the water's edge: a thin, broken line of foam where waves run up the shore (none on a calm
   // river: it grows with the wave height).
   if (onBed) {
+    float swash = swashShape(swashPhase(vPlanar, f));
     float wash = (1.0 - smoothstep(0.02, 0.15 + 1.5 * f.r, depthHere)) * step(-0.05, depthHere) * smoothstep(0.03, 0.25, f.r);
     float lap = noise(vPlanar * 1.4 + vec2(uTime * 0.35, -uTime * 0.2)) + 0.35 * sin(uTime * 1.2 + dot(vPlanar, vec2(0.21, 0.17)));
-    foam = max(foam, wash * smoothstep(0.45, 0.95, lap));
+    foam = max(foam, wash * (0.6 + 0.4 * swash) * smoothstep(0.45, 0.95, lap));
+    // The swash's front: a line of foam where the run-up's water thins to nothing, up the beach as it rises and
+    // back as it drains, laced on the way down.
+    float A = runUp(f);
+    float thin = depthHere + vSwash;
+    float front = (1.0 - smoothstep(0.0, 0.03 + 0.5 * A, thin)) * step(0.0, thin) * smoothstep(0.03, 0.2, f.r);
+    float laceS = noise(vPlanar * 2.3 + vec2(0.0, uTime * 0.15));
+    foam = max(foam, front * mix(0.85, smoothstep(0.35, 0.75, laceS), smoothstep(0.3, 0.6, swash)));
+#ifdef WATER_HIGH
+    // Against rock (the cliffs and ledges of the coast, boulders, the islets) the waves surge up and fall back white:
+    // foam round the rocks' feet, reaching further out with each wave's surge. Grows with the waves: none on a calm
+    // day, a ring of white round the rocks in a Start Bay swell.
+    if (uSurfBox.z > 0.0 && f.r > 0.1) {
+      vec2 suv = (vec2(vPlanar.x, -vPlanar.y) - uSurfBox.xy) / uSurfBox.zw;
+      float rockNear = (suv.x > 0.0 && suv.y > 0.0 && suv.x < 1.0 && suv.y < 1.0) ? texture2D(uSurf, suv).r : 0.0;
+      if (rockNear > 0.0) {
+        float boil = noise(vPlanar * 0.9 + vec2(uTime * 0.2, 0.0)) * 0.6 + noise(vPlanar * 3.7 - vec2(0.0, uTime * 0.3)) * 0.4;
+        float reach = rockNear * (0.55 + 0.45 * swash);
+        foam = max(foam, smoothstep(0.1, 0.6, f.r) * smoothstep(0.15, 0.5, reach) * smoothstep(0.7 - 0.55 * reach, 0.92, boil + 0.25 * reach));
+      }
+    }
+#endif
   }
 #ifdef WAKE_MAP
   // The wakes' foam, broken into bubbles and streaks anchored to the water.
@@ -660,6 +809,9 @@ export class Water {
         uWakeBox: { value: new THREE.Vector4(0, 0, 1, 1) },
         // Estuary mud and sand seen through a little water (E).
         uBedColour: { value: new THREE.Color(0x6a6440) },
+        uSeaward: { value: new THREE.Vector2(0, 0) },
+        uSurf: { value: null },
+        uSurfBox: { value: new THREE.Vector4(0, 0, 0, 0) },
       },
       defines: { WATER_HIGH: 1 },
       // Not drawn where a boat's deck mask marked the stencil (inside the hulls: squibModel.ts).
@@ -842,6 +994,33 @@ export class Water {
     tex.needsUpdate = true;
     u.uBed!.value = tex;
     (u.uBedBox!.value as THREE.Vector4).set(g.e0, g.n0, g.nx * g.cell, g.ny * g.cell);
+  }
+
+  /** Where the waves break white against rock (coastRocks.ts surfMask); undefined: nowhere. */
+  setSurf(m: { e0: number; n0: number; cell: number; nx: number; ny: number; values: Uint8Array } | undefined): void {
+    const u = this.material.uniforms;
+    (u.uSurf!.value as THREE.Texture | null)?.dispose();
+    if (!m) {
+      u.uSurf!.value = null;
+      (u.uSurfBox!.value as THREE.Vector4).set(0, 0, 0, 0);
+      return;
+    }
+    const tex = new THREE.DataTexture(m.values, m.nx, m.ny, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.unpackAlignment = 1;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    u.uSurf!.value = tex;
+    (u.uSurfBox!.value as THREE.Vector4).set(m.e0, m.n0, m.nx * m.cell, m.ny * m.cell);
+  }
+
+  /**
+   * Where the bed turns from mud to sand and shingle (northings, m: from `fromN` to fully at `fullN`, towards the
+   * sea), and the water clears; undefined: mud everywhere.
+   */
+  setSeaward(s: { fromN: number; fullN: number } | undefined): void {
+    (this.material.uniforms.uSeaward!.value as THREE.Vector2).set(s?.fromN ?? 0, s?.fullN ?? 0);
   }
 
   /** The tide (m ODN): the water's depth over the bed. */

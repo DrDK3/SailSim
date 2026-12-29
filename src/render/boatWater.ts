@@ -412,23 +412,26 @@ void main() {
 
 const sprayFragment = /* glsl */ `
 uniform float uLight;
+uniform float uOpacity;
 varying float vLife;
 #include <fog_pars_fragment>
 void main() {
   vec2 c = gl_PointCoord - 0.5;
   float r = dot(c, c);
   if (r > 0.25) discard;
-  float a = (1.0 - r * 4.0) * clamp(vLife * 2.0, 0.0, 1.0) * 0.75;
+  float a = (1.0 - r * 4.0) * clamp(vLife * 2.0, 0.0, 1.0) * uOpacity;
   gl_FragColor = vec4(vec3(0.95, 0.97, 1.0) * uLight, a);
   #include <colorspace_fragment>
   #include <fog_fragment>
 }
 `;
 
-/** Droplets thrown from the bow when it drops hard onto a wave at speed. */
-export class BowSpray {
+/**
+ * A pool of spray: droplets or puffs thrown into the air, slowed towards the wind's velocity by the air (fine spray
+ * follows it closely: a higher `drag`), falling, gone after their life or below the water. Drawn as soft points.
+ */
+export class SprayPool {
   readonly points: THREE.Points;
-  private readonly max = 360;
   private readonly pos: Float32Array;
   private readonly vel: Float32Array;
   private readonly life: Float32Array;
@@ -436,22 +439,22 @@ export class BowSpray {
   private readonly geo = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
   private next = 0;
-  private seed = 7;
-  private carry = 0;
-  enabled = true;
+  private seed: number;
+  private sizesDirty = false;
 
-  constructor() {
-    this.pos = new Float32Array(this.max * 3);
-    this.vel = new Float32Array(this.max * 3);
-    this.life = new Float32Array(this.max);
-    this.size = new Float32Array(this.max);
+  constructor(readonly max: number, private readonly opts: { opacity?: number; drag?: number; name?: string; seed?: number } = {}) {
+    this.seed = opts.seed ?? 7;
+    this.pos = new Float32Array(max * 3);
+    this.vel = new Float32Array(max * 3);
+    this.life = new Float32Array(max);
+    this.size = new Float32Array(max);
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aLife', new THREE.BufferAttribute(this.life, 1).setUsage(THREE.DynamicDrawUsage));
-    this.geo.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1));
+    this.geo.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     this.material = new THREE.ShaderMaterial({
       vertexShader: sprayVertex,
       fragmentShader: sprayFragment,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uLight: { value: 1 }, uScale: { value: 600 } }]),
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uLight: { value: 1 }, uScale: { value: 600 }, uOpacity: { value: opts.opacity ?? 0.75 } }]),
       transparent: true,
       depthWrite: false,
       fog: true,
@@ -459,10 +462,11 @@ export class BowSpray {
     this.points = new THREE.Points(this.geo, this.material);
     this.points.frustumCulled = false;
     this.points.renderOrder = 4;
-    this.points.name = 'spray';
+    this.points.name = opts.name ?? 'spray';
+    this.points.visible = false;
   }
 
-  private rnd(): number {
+  rnd(): number {
     this.seed = (this.seed * 1103515245 + 12345) >>> 0;
     return this.seed / 4294967296;
   }
@@ -474,6 +478,79 @@ export class BowSpray {
   /** Point size scale for the drawing buffer's height (pixels). */
   setViewport(heightPx: number, fovDeg: number): void {
     this.material.uniforms.uScale!.value = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
+  }
+
+  /** One droplet or puff at (x, y, z) moving at (vx, vy, vz) m/s, for `life` s, `size` m across. */
+  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number): void {
+    const i = this.next;
+    this.next = (this.next + 1) % this.max;
+    const o = i * 3;
+    this.pos[o] = x;
+    this.pos[o + 1] = y;
+    this.pos[o + 2] = z;
+    this.vel[o] = vx;
+    this.vel[o + 1] = vy;
+    this.vel[o + 2] = vz;
+    this.life[i] = life;
+    this.size[i] = size;
+    this.sizesDirty = true;
+  }
+
+  /** How many are in the air. */
+  get alive(): number {
+    let n = 0;
+    for (let i = 0; i < this.max; i++) if (this.life[i]! > 0) n++;
+    return n;
+  }
+
+  /** Move them on `dt` s in the wind (its velocity, Three.js xz, m/s); those below `floorY` are gone. */
+  step(dt: number, windToX: number, windToZ: number, floorY: number): void {
+    const step = Math.min(dt, 0.1);
+    const k = Math.min(1, (this.opts.drag ?? 1.6) * step);
+    let alive = 0;
+    for (let i = 0; i < this.max; i++) {
+      if (this.life[i]! <= 0) continue;
+      alive++;
+      const o = i * 3;
+      this.vel[o] = this.vel[o]! + (windToX - this.vel[o]!) * k;
+      this.vel[o + 2] = this.vel[o + 2]! + (windToZ - this.vel[o + 2]!) * k;
+      this.vel[o + 1] = this.vel[o + 1]! - 9.81 * step;
+      this.pos[o] = this.pos[o]! + this.vel[o]! * step;
+      this.pos[o + 1] = this.pos[o + 1]! + this.vel[o + 1]! * step;
+      this.pos[o + 2] = this.pos[o + 2]! + this.vel[o + 2]! * step;
+      this.life[i] = this.life[i]! - step;
+      if (this.pos[o + 1]! < floorY) this.life[i] = 0;
+    }
+    this.points.visible = alive > 0;
+    (this.geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (this.geo.getAttribute('aLife') as THREE.BufferAttribute).needsUpdate = true;
+    if (this.sizesDirty) (this.geo.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
+    this.sizesDirty = false;
+  }
+
+  dispose(): void {
+    this.geo.dispose();
+    this.material.dispose();
+  }
+}
+
+/**
+ * Droplets thrown from the bow when it drops hard onto a wave at speed: more, bigger and higher the harder she
+ * strikes (the bow's speed down onto the water and her own way through it, E).
+ */
+export class BowSpray {
+  private readonly pool = new SprayPool(360);
+  readonly points = this.pool.points;
+  private carry = 0;
+  enabled = true;
+
+  setLight(light: number): void {
+    this.pool.setLight(light);
+  }
+
+  /** Point size scale for the drawing buffer's height (pixels). */
+  setViewport(heightPx: number, fovDeg: number): void {
+    this.pool.setViewport(heightPx, fovDeg);
   }
 
   /**
@@ -491,45 +568,98 @@ export class BowSpray {
       fwd.y = 0;
       fwd.normalize();
       const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      // How hard she strikes: the speed at which the bow meets the water (m/s).
+      const impact = bowImpact(stw, bowDrop);
+      const big = 0.75 + 0.25 * Math.min(2, impact);
+      const rnd = () => this.pool.rnd();
       while (this.carry >= 1) {
         this.carry -= 1;
-        const i = this.next;
-        this.next = (this.next + 1) % this.max;
-        const side = this.rnd() < 0.5 ? -1 : 1;
-        const along = -2.2 + this.rnd() * 0.7;
-        const o = i * 3;
-        const bx = boat.position.x - fwd.x * along + right.x * side * (0.25 + this.rnd() * 0.3);
-        const bz = boat.position.z - fwd.z * along + right.z * side * (0.25 + this.rnd() * 0.3);
-        this.pos[o] = bx;
-        this.pos[o + 1] = boat.position.y + 0.1;
-        this.pos[o + 2] = bz;
-        const out = 0.8 + this.rnd() * 1.6;
-        this.vel[o] = fwd.x * stw * 0.6 + right.x * side * out;
-        this.vel[o + 1] = 1.2 + this.rnd() * 2.2;
-        this.vel[o + 2] = fwd.z * stw * 0.6 + right.z * side * out;
-        this.life[i] = 0.6 + this.rnd() * 0.5;
-        this.size[i] = 0.05 + this.rnd() * 0.09;
+        const side = rnd() < 0.5 ? -1 : 1;
+        const along = -2.2 + rnd() * 0.7;
+        const bx = boat.position.x - fwd.x * along + right.x * side * (0.25 + rnd() * 0.3);
+        const bz = boat.position.z - fwd.z * along + right.z * side * (0.25 + rnd() * 0.3);
+        const out = (0.8 + rnd() * 1.6) * big;
+        this.pool.emit(
+          bx, boat.position.y + 0.1, bz,
+          fwd.x * stw * 0.6 + right.x * side * out, (1.2 + rnd() * 2.2) * big, fwd.z * stw * 0.6 + right.z * side * out,
+          0.6 + rnd() * 0.5, (0.05 + rnd() * 0.09) * big,
+        );
       }
-      (this.geo.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
     } else this.carry = 0;
-    // Move: gravity, air drag towards the wind's velocity.
-    let alive = 0;
-    for (let i = 0; i < this.max; i++) {
-      if (this.life[i]! <= 0) continue;
-      alive++;
-      const o = i * 3;
-      const k = Math.min(1, 1.6 * step);
-      this.vel[o] = this.vel[o]! + (windToX - this.vel[o]!) * k;
-      this.vel[o + 2] = this.vel[o + 2]! + (windToZ - this.vel[o + 2]!) * k;
-      this.vel[o + 1] = this.vel[o + 1]! - 9.81 * step;
-      this.pos[o] = this.pos[o]! + this.vel[o]! * step;
-      this.pos[o + 1] = this.pos[o + 1]! + this.vel[o + 1]! * step;
-      this.pos[o + 2] = this.pos[o + 2]! + this.vel[o + 2]! * step;
-      this.life[i] = this.life[i]! - step;
-      if (this.pos[o + 1]! < boat.position.y - 0.3) this.life[i] = 0;
-    }
-    this.points.visible = alive > 0;
-    (this.geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.getAttribute('aLife') as THREE.BufferAttribute).needsUpdate = true;
+    this.pool.step(dt, windToX, windToZ, boat.position.y - 0.3);
   }
 }
+
+/** The speed at which the bow meets the water (m/s): her fall onto it and a share of her way through it. */
+export function bowImpact(stw: number, bowDrop: number): number {
+  return Math.max(0, -bowDrop - 0.45) + 0.12 * Math.max(0, stw - 1.6);
+}
+
+/**
+ * Spindrift: from force 6 the wind tears spray off the crests that break, puffs blown downwind a few metres above
+ * the sea, thickening into force 8's driving spray (Beaufort's descriptions; amounts and sizes E, for the eye). Only
+ * near where you look, on the drawn sea's crests, where the waves are long enough to break in white horses.
+ */
+export class Spindrift {
+  private readonly pool = new SprayPool(900, { opacity: 0.28, drag: 3, name: 'spindrift', seed: 11 });
+  readonly points = this.pool.points;
+  private carry = 0;
+  enabled = true;
+  private readonly fwd = new THREE.Vector3();
+
+  setLight(light: number): void {
+    this.pool.setLight(light);
+  }
+
+  setViewport(heightPx: number, fovDeg: number): void {
+    this.pool.setViewport(heightPx, fovDeg);
+  }
+
+  /**
+   * `sea`: the drawn sea's height at a point and its state there (total Hs, peak wavelength); `windTo`: the wind's
+   * velocity (Three.js xz, m/s).
+   */
+  update(camera: THREE.Camera, sea: { heightAt(x: number, z: number): number; seaAt(x: number, z: number): { hs: number; wavelength: number } }, windToX: number, windToZ: number, dt: number): void {
+    const step = Math.min(dt, 0.1);
+    const u = Math.hypot(windToX, windToZ);
+    const amount = this.enabled ? spindriftAmount(u) : 0;
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+    const here = amount > 0 ? sea.seaAt(cx, cz) : undefined;
+    const long = here ? Math.min(1, Math.max(0, (here.wavelength - 6) / 6)) : 0;
+    // Candidate places a second (each tried once: on a crest, a puff).
+    this.carry += 160 * amount * long * step;
+    if (this.carry >= 1 && here) {
+      camera.getWorldDirection(this.fwd);
+      const look = Math.atan2(this.fwd.x, -this.fwd.z);
+      const rnd = () => this.pool.rnd();
+      while (this.carry >= 1) {
+        this.carry -= 1;
+        // Ahead of the camera, within about 50° of where it looks, 6 to 140 m off (nearer ones more often).
+        const a = look + (rnd() - 0.5) * 1.75;
+        const d = 6 + 134 * rnd() * rnd();
+        const x = cx + Math.sin(a) * d;
+        const z = cz - Math.cos(a) * d;
+        const h = sea.heightAt(x, z);
+        if (h < 0.25 * here.hs) continue;
+        const puffs = 3 + Math.floor(rnd() * 4);
+        for (let k = 0; k < puffs; k++) {
+          this.pool.emit(
+            x + (rnd() - 0.5) * 1.5, h + 0.1 + rnd() * 0.3, z + (rnd() - 0.5) * 1.5,
+            windToX * (0.4 + 0.3 * rnd()), 0.6 + rnd() * 1.6, windToZ * (0.4 + 0.3 * rnd()),
+            0.7 + rnd() * 1.0, 0.35 + rnd() * 0.7,
+          );
+        }
+      }
+    }
+    if (this.carry < 0 || !here) this.carry = 0;
+    this.pool.step(dt, windToX, windToZ, -1.5);
+  }
+}
+
+/** Spindrift's share by the wind (m/s at 10 m): none below force 6 (10.8 m/s), full in a gale (17 m/s, force 8). */
+export function spindriftAmount(u: number): number {
+  const t = Math.min(1, Math.max(0, (u - 10.8) / (17.2 - 10.8)));
+  return t * t * (3 - 2 * t);
+}
+
