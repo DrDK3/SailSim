@@ -10,6 +10,7 @@ import { PIER_CONTACT, PierGrid, pierPieces, type PierInput } from './piers';
 import { impactEnergy } from '../boat/damage';
 import { COMMITTEE_OUTLINE, committeeHeading, mooredBoatPose } from './anchored';
 import { FIXED_BOATS } from '../env/marinas';
+import { SQUIB_WAKE, WAKE_KEEP_S, WAKE_RECORD_S, WakeField, vesselWakeHull, type WakeSource } from '../env/wakes';
 
 export { mooredBoatPose } from './anchored';
 
@@ -162,7 +163,32 @@ export class Fleet {
     if (b.sim.ownsEnvironment) throw new Error('fleet boats must not step the shared environment themselves (ownsEnvironment: false)');
     const boat = { ...b, outline: b.outline ?? squibOutline(b.sim.params) };
     this.boats.push(boat);
+    // Boats that feel the waves feel each other's and the traffic's wakes too (src/sim/env/wakes.ts).
+    if (b.sim.wavesOn) {
+      this.wakes ??= new WakeField();
+      b.sim.setWakes(this.wakes, b.id);
+    }
     return boat;
+  }
+
+  /** The wakes on the water (with the waves only): the boats' and the traffic's tracks, recorded every second. */
+  wakes?: WakeField;
+
+  /** Where every boat and moving vessel is now, for the wakes (and, at the start, the traffic's last minute). */
+  private recordWakes(): void {
+    const w = this.wakes!;
+    const traffic = (t: number): WakeSource[] =>
+      this.traffic
+        ? this.traffic.states(this.startEpochMs + t * 1000).filter((v) => v.sog > 0.3).map((v) => ({ id: `v:${v.id}`, n: v.n, e: v.e, heading: v.heading, speed: v.sog, hull: vesselWakeHull(v.kind, v.length, v.beam) }))
+        : [];
+    if (this.step === 0) for (let k = WAKE_KEEP_S; k >= WAKE_RECORD_S; k -= WAKE_RECORD_S) w.record(this.time - k, traffic(this.time - k));
+    const now = this.traffic ? this.ferriesAt(this.time).filter((v) => v.sog > 0.3).map((v) => ({ id: `v:${v.id}`, n: v.n, e: v.e, heading: v.heading, speed: v.sog, hull: vesselWakeHull(v.kind, v.length, v.beam) })) : [];
+    for (const b of this.boats) {
+      const s = b.sim.state;
+      const B = this.body(b);
+      now.push({ id: b.id, n: s.n, e: s.e, heading: Math.atan2(B.ve, B.vn), speed: Math.hypot(B.vn, B.ve), hull: SQUIB_WAKE });
+    }
+    w.record(this.time, now);
   }
 
   /** Bounding box of all ferry, marina and steamer routes, grown by 150 m (no vessel can be outside it). */
@@ -288,6 +314,7 @@ export class Fleet {
       if ((sailing.length || this.traffic.keepingClear.size) && this.traffic.keepClearOf(this.startEpochMs + this.time * 1000, 10 * DT, sailing)) this.ferryCache.clear();
     }
     this.env.step?.(this.time, DT);
+    if (this.wakes && this.step % Math.round(WAKE_RECORD_S / DT) === 0) this.recordWakes();
     const bodies = this.boats.map((b) => this.body(b));
     const ext = bodies.map(() => ({ n: 0, e: 0, yaw: 0, roll: 0 }));
     const now = new Set<string>();

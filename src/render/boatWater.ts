@@ -1,4 +1,5 @@
 import { sprayRate } from './cues';
+import { KELVIN, SQUIB_WAKE, type WakeHull } from '../sim/env/wakes';
 import * as THREE from 'three';
 import { SEA_COMMON, SEA_DISPLACE } from './water';
 
@@ -36,7 +37,6 @@ float bwFbm(vec2 p) {
 export type SeaUniforms = Record<'uTime' | 'uComp' | 'uWaveOrigin' | 'uField' | 'uFieldKnot', THREE.IUniform>;
 
 const FOAM = new THREE.Color(0.92, 0.95, 0.96);
-const KELVIN = Math.tan((19.47 * Math.PI) / 180);
 
 /**
  * The hull a wake trails from (model frame: her stern `sternOffset` aft of the origin, +z), how wide she is at the
@@ -44,15 +44,11 @@ const KELVIN = Math.tan((19.47 * Math.PI) / 180);
  * propeller churns more than a sailing keelboat's hull) and how far its arms may spread (E: for the eye, from
  * photographs of each kind).
  */
-export interface TrailHull {
-  sternOffset: number;
-  halfBeam: number;
-  waveHeight: number;
-  fullSpeed: number;
+/** A hull's wake as the physics has it (src/sim/env/wakes.ts), and how white it is. */
+export interface TrailHull extends WakeHull {
   foam: number;
-  maxHalfWidth: number;
 }
-export const SQUIB_TRAIL: TrailHull = { sternOffset: 2.55, halfBeam: 0.7, waveHeight: 0.05, fullSpeed: 2.6, foam: 1, maxHalfWidth: 28 };
+export const SQUIB_TRAIL: TrailHull = { ...SQUIB_WAKE, foam: 1 };
 
 /** The trail's per-vertex attributes (shared by the visible ribbon and the wake map's stamps). */
 export const TRAIL_ATTRS = ['aAge', 'aLat', 'aSpeed', 'aStir', 'aHalf'] as const;
@@ -141,7 +137,8 @@ interface TrailPoint {
  */
 export class WakeTrail {
   readonly mesh: THREE.Mesh;
-  private readonly max = 220;
+  // A point every 0.2 s for a minute: the wake's waves last that long (src/sim/env/wakes.ts WAKE_KEEP_S).
+  private readonly max = 300;
   /** Vertices across the trail (edge, arm, core edge, centre, …): each band lies on the waves, not on a chord. */
   private static readonly COLS = 7;
   private readonly points: TrailPoint[] = [];
@@ -192,7 +189,7 @@ export class WakeTrail {
   /** `boat`: the hull's pose; `stw` speed through the water (m/s); `rudder` (rad); `time` render time (s). */
   update(boat: THREE.Object3D, stw: number, rudder: number, time: number): void {
     if (time < this.lastT) this.points.length = 0; // restarted
-    if (time - this.lastT >= 0.1) {
+    if (time - this.lastT >= 0.2) {
       this.lastT = time;
       const stern = this.stern.set(0, 0, this.hull.sternOffset).applyQuaternion(boat.quaternion).add(boat.position);
       // A jump (a restart, a new start position, a vessel seen again) begins a new trail.

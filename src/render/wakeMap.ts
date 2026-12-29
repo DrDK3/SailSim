@@ -16,8 +16,8 @@ import type { WakeTrail } from './boatWater';
  *   trail's, so crossing wakes add up where they meet.
  *
  * The water shader reads all three (Water.setWakeMap): foam whitens it, the slick calms its ripples, and the wake
- * waves lift the surface and tilt its normals. Visual only: the physics does not feel other boats' wakes (E, a later
- * step). Off on the Low preset (the trails are drawn as ribbons instead).
+ * waves lift the surface and tilt its normals. The boats feel the same wake waves when they feel the waves
+ * (src/sim/env/wakes.ts). Off on the Low preset (the trails are drawn as ribbons instead).
  */
 export interface WakeMapSize {
   texels: number;
@@ -104,7 +104,8 @@ void main() {
 }
 `;
 
-// Wake waves (R, metres): added to every other trail's.
+// Wake waves (R, metres): added to every other trail's. The physics feels the same waves (src/sim/env/wakes.ts
+// wakeWaves: keep the two in step), less those this map cannot hold.
 const HEIGHT_FRAGMENT = /* glsl */ `
 ${STAMP_COMMON}
 void main() {
@@ -112,12 +113,15 @@ void main() {
   // Transverse waves are 2πU²/g long; those the map cannot hold (under four texels) are left out.
   float lambda = 6.2831853 * U * U / 9.80665;
   float A = uAmp * smoothstep(0.3 * uFull, uFull, U) * smoothstep(2.0 * uTexel, 4.0 * uTexel, lambda);
-  // Spreading and dying away astern (E).
-  A *= exp(-vAge / 16.0) / sqrt(1.0 + vAge * U / (6.0 * uBeam)) * smoothstep(0.0, 0.3, vAge);
+  // Spreading astern (the transverse waves as the distance's inverse square root, the divergent as its inverse cube
+  // root), losing a little to the water, gone in a minute (E).
+  A *= exp(-vAge / 40.0) * (1.0 - smoothstep(42.0, 60.0, vAge)) * smoothstep(0.0, 0.3, vAge);
+  float spread = 1.0 + vAge * U / (6.0 * uBeam);
   float e = abs(vLat) / max(vHalf, 1e-3);
   float ph = 9.80665 * vAge / U;
-  float trans = 0.6 * cos(ph) * (1.0 - smoothstep(0.45, 0.9, e));
-  float div = cos(ph * 1.35 + e * 10.0) * smoothstep(0.6, 0.92, e) * (1.0 - smoothstep(0.96, 1.0, e));
+  float trans = 0.6 * cos(ph) * (1.0 - smoothstep(0.45, 0.9, e)) / sqrt(spread);
+  // The divergent waves run forward and outward from her track (their crests' phase grows outward).
+  float div = cos(ph * 1.35 - e * 10.0) * smoothstep(0.6, 0.92, e) * (1.0 - smoothstep(0.96, 1.0, e)) / pow(spread, 1.0 / 3.0);
   gl_FragColor = vec4(A * (trans + div), 0.0, 0.0, 1.0);
 }
 `;

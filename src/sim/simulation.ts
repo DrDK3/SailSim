@@ -30,7 +30,8 @@ import { damageReport, startPlugging, stepFlooding, type DamageReport } from './
 import type { ContactPointState, GroundContext } from './boat/contact';
 import type { Seabed } from './geo/dart';
 import type { Environment, EnvironmentInfo } from './env/environment';
-import { newPreparedWaves, prepareWaves, samplePrepared, N_WAVES, type WaveSample } from './env/waves';
+import { newPreparedWaves, prepareWaves, samplePrepared, N_WAVES, type HullFilter, type WaveSample } from './env/waves';
+import type { WakeField } from './env/wakes';
 
 /** Water level used with a seabed when the environment has no tide (m ODN): about mean sea level (E). */
 export const DEFAULT_WATER_LEVEL_ODN = 0.1;
@@ -302,6 +303,9 @@ export class Simulation {
   private readonly wavePrep = newPreparedWaves();
   private wavePrepStep = -1;
   private readonly waveSample: WaveSample = { eta: 0, slopeN: 0, slopeE: 0, velN: 0, velE: 0, convN: 0, convE: 0 };
+  /** Other vessels' wakes (src/sim/env/wakes.ts), felt with the waves; her own (`self`) left out. Set by her fleet. */
+  private wakes?: { field: WakeField; self: string };
+  private readonly wakeHull: HullFilter = { psi: 0, length: 1, beam: 1, draft: 0 };
   readonly testThrust: number;
   private mainLimit = 0;
   private jibLimit = 0;
@@ -798,7 +802,21 @@ export class Simulation {
     const sn = Math.sin(s.psi);
     this.groundScratch.n = s.u * c - s.v * sn + cur.n;
     this.groundScratch.e = s.u * sn + s.v * c + cur.e;
-    return samplePrepared(field.components, this.wavePrep, t, s.n, s.e, this.waveSample, this.groundScratch);
+    const w = samplePrepared(field.components, this.wavePrep, t, s.n, s.e, this.waveSample, this.groundScratch);
+    if (this.wakes) {
+      const h = this.wakeHull;
+      h.psi = this.state.psi;
+      h.length = p.lwl;
+      h.beam = p.beam;
+      h.draft = p.draft;
+      this.wakes.field.addAt(t, s.n, s.e, this.wakes.self, h, this.groundScratch, w);
+    }
+    return w;
+  }
+
+  /** Feel other vessels' wakes from `field` (with the waves only), her own (`self`) left out; undefined: none. */
+  setWakes(field: WakeField | undefined, self: string): void {
+    this.wakes = field ? { field, self } : undefined;
   }
 
   /**

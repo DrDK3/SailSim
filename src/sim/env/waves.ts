@@ -162,9 +162,14 @@ export function amplitudes(comps: readonly WaveComponent[], local: LocalWaves, o
  */
 function hullGain(c: WaveComponent, f: HullFilter | undefined): number {
   if (!f) return 1;
-  const along = c.dn * Math.cos(f.psi) + c.de * Math.sin(f.psi);
-  const across = -c.dn * Math.sin(f.psi) + c.de * Math.cos(f.psi);
-  return sinc((c.k * along * f.length) / 2) * sinc((c.k * across * f.beam) / 2);
+  return planeWaveGain(c.k * c.dn, c.k * c.de, f);
+}
+
+/** A plane wave (wave vector kn, ke: rad/m north, east) averaged over a hull's waterline length and beam: 0 … 1. */
+export function planeWaveGain(kn: number, ke: number, f: HullFilter): number {
+  const along = kn * Math.cos(f.psi) + ke * Math.sin(f.psi);
+  const across = -kn * Math.sin(f.psi) + ke * Math.cos(f.psi);
+  return sinc((along * f.length) / 2) * sinc((across * f.beam) / 2);
 }
 
 function sinc(x: number): number {

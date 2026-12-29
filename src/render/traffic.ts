@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FERRY_RAMPS, type VesselKind, type VesselState } from '../sim/env/traffic';
+import { vesselWakeHull } from '../sim/env/wakes';
 import { DeckLoad, type DeckLayout } from './deckLoad';
 import { makeLabel } from './labels';
 import { bakedPerson } from './crew';
@@ -1106,14 +1107,8 @@ const RIDE_SCRATCH: WaveRide = { heave: 0, pitch: 0, roll: 0 };
 export function trailHull(s: Pick<VesselState, 'kind' | 'length' | 'beam'>): TrailHull {
   const motor = s.kind !== 'yacht';
   const planing = s.kind === 'rib';
-  return {
-    sternOffset: s.length * 0.48,
-    halfBeam: s.beam / 2,
-    waveHeight: (planing ? 0.004 : 0.006) * s.length * (s.kind === 'paddle-steamer' ? 1.4 : 1),
-    fullSpeed: Math.min(0.4 * Math.sqrt(9.80665 * s.length), motor ? 3 : 4.5),
-    foam: planing ? 2.4 : motor ? 1.8 : 1.1,
-    maxHalfWidth: Math.min(60, s.length + 20),
-  };
+  // The physics' wake (src/sim/env/wakes.ts: the same waves the boats feel), and its whiteness for the eye.
+  return { ...vesselWakeHull(s.kind, s.length, s.beam), foam: planing ? 2.4 : motor ? 1.8 : 1.1 };
 }
 
 /**
