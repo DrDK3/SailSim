@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { FLAT_NORMAL_THREE, TONE_CURVE_GLSL, acesFit, flatNormal, installFinish, shadeIrradiance, skyMirror, toneCurve } from '../../src/render/finish';
+import { FLAT_NORMAL_THREE, TONE_CURVE_GLSL, TODAY_GRADE_GLSL, acesFit, flatNormal, installFinish, shadeIrradiance, skyMirror, toneCurve, todayGrade } from '../../src/render/finish';
 
 describe('the tone curve', () => {
   it('lifts the toe: shade a few per cent of white keeps more of itself than under three.js ACES', () => {
@@ -45,6 +45,22 @@ describe('the rules', () => {
   });
 });
 
+describe("today's grade", () => {
+  const sat = (c: readonly number[]) => (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+  it('gives a painted front a little more colour, and leaves grey grey', () => {
+    const teal: [number, number, number] = [0.12, 0.3, 0.3];
+    expect(sat(todayGrade(teal))).toBeGreaterThan(sat(teal) * 1.05);
+    const grey = todayGrade([0.4, 0.4, 0.4]);
+    expect(grey[0]).toBeCloseTo(grey[1], 6);
+    expect(grey[1]).toBeCloseTo(grey[2], 6);
+  });
+  it('keeps black black and white white, and mid grey about where it was', () => {
+    expect(todayGrade([0, 0, 0])).toEqual([0, 0, 0]);
+    expect(todayGrade([1, 1, 1]).every((x) => Math.abs(x - 1) < 1e-9)).toBe(true);
+    expect(Math.abs(todayGrade([0.214, 0.214, 0.214])[0] - 0.214)).toBeLessThan(0.01);
+  });
+});
+
 describe("three.js's chunks", () => {
   it('are patched once, and three.js 0.186 still has what is patched', () => {
     const C = THREE.ShaderChunk as unknown as Record<string, string>;
@@ -54,6 +70,8 @@ describe("three.js's chunks", () => {
     installFinish();
     expect(C.lights_fragment_end).toBe(once);
     expect(C.tonemapping_pars_fragment).toContain(TONE_CURVE_GLSL.trim());
+    expect(C.tonemapping_pars_fragment).toContain(TODAY_GRADE_GLSL.trim());
+    expect(C.tonemapping_pars_fragment).toContain('return todayGrade( ACESFilmicToneMapping( color ) );');
     expect(C.roughnessmap_fragment).toContain('the wet line');
     expect(C.normal_fragment_begin).not.toContain(FLAT_NORMAL_THREE);
   });

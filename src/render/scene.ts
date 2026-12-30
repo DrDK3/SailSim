@@ -432,7 +432,8 @@ export class SceneView {
     if (fix && fix !== 'none') this.materialFix = fix;
     this.renderer.setPixelRatio(pixelRatioFor(this.graphics, window.devicePixelRatio));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // The softer-toed ACES curve, then today's grade (finish.ts TODAY_GRADE).
+    this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.toneMappingExposure = 0.9;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;

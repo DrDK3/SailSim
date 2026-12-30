@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FINISH, FLAG, HOUSE_LAMP_GAIN, TODAY_COAT, coatAge } from '../../src/render/fabric/facade';
+import { FINISH, FLAG, HOUSE_LAMP_GAIN, TODAY_COAT, TODAY_SIDE_AGE, coatAge } from '../../src/render/fabric/facade';
 import { Shops, TRADE_LIST } from '../../src/render/fabric/shops';
+import { TODAY_ROOF_AGE } from '../../src/render/fabric/roofs';
 import { rowsUnder } from '../../src/render/fabric/streetFit';
 import { TODAY_TRADES, TODAY_TRADE_WEIGHTS, todayFront } from '../../src/render/fabric/today';
 import { oneRow } from '../../src/render/dart';
@@ -72,10 +73,16 @@ describe("today's fronts", () => {
   });
 
   it("paints today's fronts more recently than 1967's, and lights a house's rooms as brightly as before", () => {
-    // The oldest front: about ten years since it was painted (age 1), not thirty.
-    const worst = Math.max(...Array.from({ length: 97 }, (_, s) => coatAge(s)));
-    expect(worst * TODAY_COAT).toBeLessThan(1.1);
-    expect(worst * TODAY_COAT).toBeGreaterThan(0.9);
+    // The oldest front: about six years since it was painted (Gull Britannia's age 1 is some ten), not thirty; and a
+    // blank side no older than the median front.
+    const ages = Array.from({ length: 97 }, (_, s) => coatAge(s));
+    const worst = Math.max(...ages);
+    expect(worst * TODAY_COAT).toBeLessThan(0.7);
+    expect(worst * TODAY_COAT).toBeGreaterThan(0.5);
+    const median = [...ages].sort((a, b) => a - b)[48]! * TODAY_COAT;
+    expect(TODAY_SIDE_AGE).toBeLessThanOrEqual(median + 0.15);
     expect(HOUSE_LAMP_GAIN).toBeGreaterThan(1);
+    // Today's roofs: well under a third of 1967's moss and lichen (the owner chose a brighter, cleaner town).
+    expect(TODAY_ROOF_AGE).toBeLessThan(0.25);
   });
 });

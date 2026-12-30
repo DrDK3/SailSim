@@ -21,9 +21,11 @@ export const ROOF = { slate: 0, old: 1, slurried: 2, asbestos: 3, iron: 4, tile:
 
 /**
  * SailSim: how far today's roofs have weathered against 1967's: the moss and lichen by a roof's age, scaled. Many of
- * the town's roofs have been relaid since (E, by eye against today's photographs of the town from the river).
+ * the town's roofs have been relaid since, and the owner chose a brighter, cleaner town (30 Dec 2026; E).
  */
-export const TODAY_ROOF_AGE = 0.35;
+export const TODAY_ROOF_AGE = 0.15;
+/** SailSim: the strength of a roof's broad stains and runs (soot and water) against Gull Britannia's (E, as above). */
+export const TODAY_ROOF_STAIN = 0.5;
 
 /** What a slope ends in: nothing drawn, a verge over a free gable, a neighbour or a wall standing up, a hip. */
 export const END = { none: 0, verge: 1, abutment: 2, hip: 3 } as const;
@@ -397,8 +399,9 @@ export const ROOF_GLSL = /* glsl */ `
           float w1 = max(wrx, wry);
           float kFine = 1.0 - smoothstep(0.03, 0.12, w1);
           // Broad stains, and the runs down the fall: soot and water, dark and pale by turns.
-          diffuseColor.rgb *= 1.0 + pitched * (0.34 * (ptC.g - 0.5) + 0.2 * (ptA.r - 0.5));
-          diffuseColor.rgb *= 1.0 - 0.34 * pitched * smoothstep(0.5, 0.95, ptB.r * 0.7 + ptC.r * 0.3) * smoothstep(0.1, 1.6, fromRidge);
+          // SailSim: half as strong on today's roofs (TODAY_ROOF_STAIN).
+          diffuseColor.rgb *= 1.0 + ${TODAY_ROOF_STAIN.toFixed(2)} * pitched * (0.34 * (ptC.g - 0.5) + 0.2 * (ptA.r - 0.5));
+          diffuseColor.rgb *= 1.0 - ${TODAY_ROOF_STAIN.toFixed(2)} * 0.34 * pitched * smoothstep(0.5, 0.95, ptB.r * 0.7 + ptC.r * 0.3) * smoothstep(0.1, 1.6, fromRidge);
           // Moss: cushions in the joints of a north slope and along the eaves, thick in the lee.
           float mossy = drift + (0.2 + 0.1 * sheet) * north + 0.16 * (1.0 - smoothstep(0.1, 1.6, toEaves)) - 0.24 * (1.0 - min(oldR, 1.0));
           float mossK = smoothstep(0.66, 0.92, mossy) * pitched;

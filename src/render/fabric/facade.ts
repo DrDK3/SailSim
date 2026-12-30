@@ -328,7 +328,8 @@ const B = BAY.toFixed(2);
  * whatever stands on it take their share. So the sky's light on a wall falls off towards the street, most in the last
  * hand's breadth, where wall and paving meet. The sun's light is not touched. Every preset; three smooth steps a pixel.
  */
-export const FOOT_SHADE = { street: 0.66, joint: 0.72 } as const;
+// SailSim: softer than Gull Britannia's (0.66, 0.72): the owner chose a brighter, cleaner town (30 Dec 2026; E).
+export const FOOT_SHADE = { street: 0.82, joint: 0.84 } as const;
 const FOOT_SHADE_GLSL = /* glsl */ `
 if (vWall.z > 0.0) reflectedLight.indirectDiffuse *= mix(${FOOT_SHADE.street.toFixed(2)}, 1.0, smoothstep(-0.5, 7.0, vWall.y)) * mix(${FOOT_SHADE.joint.toFixed(2)}, 1.0, smoothstep(-0.05, 0.45, vWall.y));
 `;
@@ -364,9 +365,12 @@ export function yearsOf(c: readonly [number, number, number], age: number): [num
 const YEARS_TINT = [1.02, 0.985, 0.91] as const;
 /**
  * SailSim: how long since a front was painted, as a share of Gull Britannia's 1967 years (coatAge): today's waterfronts
- * are kept painted, and the worst of them has about ten years on it, not thirty (E, by eye from the photographs).
+ * are kept painted, and the worst of them has about six years on it, not thirty (E; the owner chose a brighter,
+ * cleaner town, 30 Dec 2026).
  */
-export const TODAY_COAT = 0.6;
+export const TODAY_COAT = 0.35;
+/** SailSim: the least age of a blank side or gable (Gull Britannia: 0.6, some six years; E, as TODAY_COAT). */
+export const TODAY_SIDE_AGE = 0.35;
 /**
  * SailSim: the brightness of a house's lit rooms against Gull Britannia's lamps. Gull Britannia's dim rooms, drawn
  * curtains and lamps at the back come to about a third of the mean brightness of SailSim's lit windows of graphics
@@ -381,7 +385,7 @@ const COAT_GLSL = /* glsl */ `
           // SailSim: today's town is kept better painted than 1967's (TODAY_COAT, E).
           age *= ${TODAY_COAT.toFixed(2)};
           // Nobody paints a blank side or a gable for the look of it.
-          if (sided || gableWall) age = max(age, 0.6);
+          if (sided || gableWall) age = max(age, ${TODAY_SIDE_AGE.toFixed(2)}); // SailSim: TODAY_SIDE_AGE
 `;
 
 /** The buildings' material (one for all; `uNight` 0 by day … 1 at night lights some windows). */

@@ -23,7 +23,7 @@ export interface TodayFront {
   side: { wall?: [number, number, number]; finish: number };
 }
 
-/** The palette's colours that read as stone in the photographs (grey and buff): about half are bare stone (E). */
+/** The palette's colours that read as stone in the photographs (grey and buff): about a third are bare stone (E). */
 const STONE_LIKE = new Set([0x9aa2a8, 0xc7b79b]);
 
 /** A pale render (white, off-white, cream): stucco or roughcast as often as plain paint. */
@@ -38,23 +38,24 @@ export function todayFront(idx: number, hex: number, o: { storeys: number; shop:
   let finish: number = FINISH.paint;
   const u = h(1);
   if (o.slateHung && o.storeys >= 2 && !o.shop && !o.garage) finish = FINISH.slateAbove;
-  else if (STONE_LIKE.has(hex) && !o.garage && u < 0.55) finish = FINISH.rubble;
+  else if (STONE_LIKE.has(hex) && !o.garage && u < 0.3) finish = FINISH.rubble;
   else if (pale(hex) && u < 0.22) finish = FINISH.stucco;
   else if (pale(hex) && u < 0.32) finish = FINISH.roughcast;
   let flags = 0;
   if (finish === FINISH.stucco) flags |= (h(4) < 0.6 ? FLAG.quoins : 0) | (h(5) < 0.5 ? FLAG.strings : 0) | (h(6) < 0.35 ? FLAG.rustic : 0);
   else if (finish === FINISH.paint && h(4) < 0.12) flags |= FLAG.quoins;
-  if (finish !== FINISH.rubble && h(7) < 0.6) flags |= FLAG.plinth;
+  // A dark painted plinth on about a third (E: the owner chose a brighter, cleaner town, 30 Dec 2026).
+  if (finish !== FINISH.rubble && h(7) < 0.35) flags |= FLAG.plinth;
   if (h(8) < 0.3) flags |= FLAG.sixPane;
   // Today's joinery is mostly white (painted timber or plastic); dark on a few (E).
   if (h(9) < 0.12) flags |= FLAG.darkJoinery;
-  // Fewer coal fires than in 1967: soot under the stacks of about one house in eight (E).
-  if (h(10) < 0.12) flags |= FLAG.sooty;
-  // Side and back walls: the front's render on most, bare stone on one in ten and slate-hanging on one in twenty
-  // (E: a town seen from the river reads as painted fronts; more grey sides than this and it reads grey).
+  // Few coal fires today: soot under the stacks of about one house in sixteen (E).
+  if (h(10) < 0.06) flags |= FLAG.sooty;
+  // Side and back walls: the front's render on most, bare stone on one in twenty and slate-hanging on one in fifty
+  // (E: a town seen from the river reads as painted fronts; the owner chose a brighter, cleaner town, 30 Dec 2026).
   const s = h(11);
   const plain = finish === FINISH.slateAbove || finish === FINISH.stucco ? FINISH.paint : finish;
-  const side = finish === FINISH.rubble || s < 0.85 ? { finish: plain } : s < 0.95 ? { wall: STONE, finish: FINISH.rubble } : { wall: SLATE_WALL, finish: FINISH.slate };
+  const side = finish === FINISH.rubble || s < 0.93 ? { finish: plain } : s < 0.98 ? { wall: STONE, finish: FINISH.rubble } : { wall: SLATE_WALL, finish: FINISH.slate };
   return { finish, flags, side };
 }
 

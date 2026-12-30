@@ -863,6 +863,8 @@ In order, the cheapest gain for the whole picture first:
 7. **Wildlife models:** the jointed birds and the seal in place of §6's.
 8. **Clouds on Medium and High** as Gull Britannia draws them on its middle preset.
 
+What is of 1967 in what comes across is replaced with today's, or left out.
+
 Each step is a tranche of its own here, with pictures against Gull Britannia's at the same place, measurements, and
 what was left out.
 
@@ -885,6 +887,8 @@ material has it:
   it. Under the shadow cascades only (Medium and up).
 - **Flat normals:** a face seen edge on had no normal (not a number, which the water's mirror spread as a black block);
   it is given one that looks at the eye.
+- **Today's grade** (added with §7.5's brighter, cleaner town): the curve took about a sixth of the colour over the town
+  (saturation 70 → 57), so Gull Britannia's grade came across too, without its postcard's blues and tints.
 
 Measured on three views (High, software renderer: over Dartmouth, the Boat Float at low water, the harbour
 in the evening):
@@ -938,21 +942,36 @@ Counted over every wall in the town (High), the shader draws 64,289 windows. Of 
 carry windows, 11,185 have none: most are the halves of a gable end split at the ridge, or walls under 2 m. The first
 version had 49,772 windows and 14,357 empty pieces.
 
-Measured on two views (High, software renderer), the tranche 6 build against this one. The tranche 6 build is from
-before step 1 as well, so these are steps 1 and 2 together:
+**Brighter and cleaner (the owner's choice, 30 Dec 2026).** As first committed the town read greyer than before. Measured
+against a build of step 1 alone, step 2 had not taken the colour (saturation over the town 57 → 60) but had darkened it
+(84 → 79); the colour had gone with step 1's curve. So:
 
-| Measure | Before → after |
-| --- | --- |
-| Over the town, low: mean brightness (of 255) | 76 → 78 |
-| Over the town, low: mean saturation (of 255) | 70 → 60 |
-| The town from the embankment at night: mean brightness | 9.4 → 12.2 |
-| The same: light of the lit windows (pixels over 40 of 255, by how far over) | 60% of before |
+- **Today's grade** (`src/render/finish.ts TODAY_GRADE`): Gull Britannia's grade without its postcard's blues and tints:
+  colour 12% richer (least in deep shade and bright light) and a gentle contrast about the middle. The renderer's tone
+  mapping is the curve and then this grade.
+- **Less weathering:** paint to about six years at the worst (`TODAY_COAT` 0.35), blank sides and gables no older than
+  that (`TODAY_SIDE_AGE`), a sixth of 1967's moss and lichen on the roofs (`TODAY_ROOF_AGE` 0.15) and their stains half
+  as strong (`TODAY_ROOF_STAIN`), and a softer shade at the foot of the walls (`FOOT_SHADE`).
+- **Fewer grey walls:** bare stone on a third of the stone-coloured fronts (from a half), on one side wall in twenty and
+  slate on one in fifty; a dark plinth on a third of fronts; soot on one house in sixteen (all E).
 
-- **Greyer.** Over the town, saturation falls by a seventh: weathered render, bare stone sides and slate in place of
-  the old plain colours. The cuts to stone sides and roof weathering above brought it back from greyer still. Gull
-  Britannia's own pictures are brighter than this; how weathered today's town should look is for the owner (§10, item 10).
-- **Fewer lit windows at night,** but each one a room: frames, glazing bars and curtains take some of the glass, and
-  gable ends have few windows.
+Measured on the same views (High, software renderer). The tranche 6 build is from before both steps:
+
+| Measure | Tranche 6 | Step 1 | Step 2 as first committed | Brighter and cleaner |
+| --- | --- | --- | --- | --- |
+| Over the town, low: mean brightness (of 255) | 76 | 84 | 79 | 77 |
+| Over the town, low: mean saturation (of 255) | 70 | 57 | 60 | 70 |
+| Along the embankment (the town's strip): brightness | 118 | 123 | 121 | 121 |
+| The same: saturation | 68 | 53 | 55 | 61 |
+| The town from the embankment at night: lit-window light (pixels over 40 of 255, by how far over) | 100% | | 55% | 60% |
+
+- **Colour** is back to the tranche 6 build's over the town, and most of the way back along the embankment.
+- **Brightness** is a little above the tranche 6 build's and below step 1's: the grade's contrast takes some of the
+  middle down. Gull Britannia's own pictures are brighter still. Its palette is whiter, and the views are not the same.
+- **Fewer lit windows at night,** but each one is a room: frames, glazing bars and curtains take some of the glass,
+  and gable ends have few windows.
+- **Cost:** the grade is a few instructions a pixel at the end of each frame, with no new pass (E: not timed); the rest
+  are constants.
 
 Cost, the same five views as §6.4 (frame time in ms, software renderer; High measured twice):
 
@@ -1087,9 +1106,8 @@ targets.
 9. **The Gull Britannia page itself** (drdk3.github.io) is not on this container's network allowlist, so the game was
    judged from its repository and screenshots, not played. Allowing the host would let the pictures be matched view
    for view.
-10. **How weathered today's town should look (§7.5):** the fronts and roofs now weather as Gull Britannia's do, scaled
-    down for today (paint to about ten years old, roofs to about a third of 1967's moss and lichen). The town reads
-    greyer than before and than Gull Britannia's own pictures. Brighter and cleaner, or as now?
+10. **How weathered today's town should look (§7.5):** answered by the owner on 30 Dec 2026: brighter and cleaner.
+    Done (§7.5).
 
 Estimates are marked E in the code and here. Nothing here is checked against the real place by someone who knows it,
 and no claim of accuracy is made.

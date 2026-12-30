@@ -79,7 +79,8 @@ Brought back so far (each file and change listed in [PORTED.md](PORTED.md)):
 - **Step 2, building fronts and roofs** (§7.5): sash windows with frames and sills, doors, shopfronts with today's
   trades and their displays, render, stucco, stone and slate-hanging, and slate, tile and sheet roofs with their
   weathering, on every preset. High's town view is about a tenth slower on a software renderer; Low is unchanged. The
-  town reads greyer than before: how weathered it should look is the owner's call (roadmap §10, item 10).
+  owner chose a brighter, cleaner town: today's grade (richer colour, gentle contrast) and less weathering bring the
+  colour back to before the port.
 
 ## Open decisions (the owner's)
 

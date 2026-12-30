@@ -44,6 +44,46 @@ vec3 RRTAndODTFit( vec3 v ) {
 }`;
 
 /**
+ * Today's grade (CustomToneMapping: the curve, then this). Gull Britannia grades its picture as a 1960s colour postcard
+ * (src/gull/view/finish.ts GRADE): richer colour, a gentle contrast about the middle, deeper blues, warm light and cool
+ * shade. SailSim keeps the first two, which are not of a period: colour a little richer than the curve leaves it, least
+ * in the deepest shade and the brightest light, and a gentle S about the middle. The postcard's blues and tints are left
+ * out. Brought in when the owner chose a brighter, cleaner town (30 Dec 2026). Display-linear RGB in and out, before the
+ * sRGB encoding; the same on every preset.
+ */
+export const TODAY_GRADE = { saturation: 1.12, contrast: 0.08 } as const;
+
+/** The grade, in JavaScript (tests): display-linear RGB in and out. */
+export function todayGrade(rgb: readonly [number, number, number]): [number, number, number] {
+  const ss = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const c = rgb.map((x) => Math.min(1, Math.max(0, x)));
+  const l = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  const sat = 1 + (TODAY_GRADE.saturation - 1) * ss(0, 0.06, l) * (1 - ss(0.75, 1, l));
+  return c.map((x) => {
+    let p = Math.sqrt(Math.max(l + (x - l) * sat, 0));
+    p += TODAY_GRADE.contrast * p * (1 - p) * (p - 0.5) * 4;
+    return Math.min(1, Math.max(0, p * p));
+  }) as [number, number, number];
+}
+
+/** GLSL: today's grade (Gull Britannia's periodGrade without the postcard's blues and tints). */
+export const TODAY_GRADE_GLSL = /* glsl */ `
+vec3 todayGrade( vec3 c ) {
+	c = clamp( c, 0.0, 1.0 );
+	float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+	float sat = 1.0 + ${f(TODAY_GRADE.saturation - 1)} * smoothstep( 0.0, 0.06, l ) * ( 1.0 - smoothstep( 0.75, 1.0, l ) );
+	c = max( vec3( l ) + ( c - l ) * sat, 0.0 );
+	vec3 p = sqrt( c );
+	p += ${f(TODAY_GRADE.contrast)} * p * ( 1.0 - p ) * ( p - 0.5 ) * 4.0;
+	return clamp( p * p, 0.0, 1.0 );
+}`;
+
+const CUSTOM_STUB = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+
+/**
  * The wet line: everything at the water's edge (quay walls, slips, piles, the mud at low water) is darker and glossier in
  * a band from just below the surface to about 0.4 m above it, so the town sits in the water and not on it. The scene
  * draws the water's mean surface at y = 0 (the fixed scenery is lowered by the tide's height), so no uniform is needed:
@@ -175,14 +215,16 @@ export function installFinish(): void {
   const C = THREE.ShaderChunk as unknown as Record<string, string>;
   const tm = C.tonemapping_pars_fragment!;
   const fit = /vec3 RRTAndODTFit\( vec3 v \) \{[\s\S]*?\n\}/;
-  if (!fit.test(tm)) throw new Error('finish.ts: three.js tone mapping chunk changed');
+  if (!fit.test(tm) || !tm.includes(CUSTOM_STUB)) throw new Error('finish.ts: three.js tone mapping chunk changed');
   const end = C.lights_fragment_end!;
   const spec = '#if defined( RE_IndirectSpecular )';
   if (!end.includes('RE_IndirectSpecular(') || !end.includes(spec)) throw new Error('finish.ts: three.js lights_fragment_end chunk changed');
   const flat = C.normal_fragment_begin!;
   if (!flat.includes(FLAT_NORMAL_THREE)) throw new Error('finish.ts: three.js normal_fragment_begin chunk changed');
   installed = true;
-  C.tonemapping_pars_fragment = tm.replace(fit, TONE_CURVE_GLSL.trim());
+  C.tonemapping_pars_fragment = tm
+    .replace(fit, TONE_CURVE_GLSL.trim())
+    .replace(CUSTOM_STUB, `${TODAY_GRADE_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return todayGrade( ACESFilmicToneMapping( color ) ); }`);
   C.roughnessmap_fragment = `${C.roughnessmap_fragment}\n${WETLINE_GLSL}`;
   C.lights_fragment_end = `${end.replace(spec, `${SHADE_GLSL}\n${PAINT_MIRROR_GLSL}\n${spec}`)}\n${MATT_GLSL}`;
   C.normal_fragment_begin = flat.replace(FLAT_NORMAL_THREE, FLAT_NORMAL_GLSL.trim());
