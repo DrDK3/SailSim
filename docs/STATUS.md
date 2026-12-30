@@ -58,10 +58,13 @@ for navigation or performance prediction.** No RYA or other accreditation is cla
 - **Graphics** (`tools/gfx-bench.mjs`): relative figures, in software rendering only. **No real GPU, phone or tablet
   has been checked** (#32).
 
-## Scenery freeze (#29)
+## Scenery freeze (#29): lifted
 
-**The scenery is frozen**: no new buildings, vehicles, people, trains or landmarks. Scenery is changed only where a
-recommendation needs it for performance, looks or occlusion. Recorded 21 Nov 2026; it stands until the owner lifts it.
+The scenery freeze (no new buildings, vehicles, people, trains or landmarks; recorded 21 Nov 2026) was **lifted by the
+owner on 30 Dec 2026**, to build the landmarks and the living scenery (graphics tranches 5 and 6,
+[GRAPHICS_ROADMAP.md](GRAPHICS_ROADMAP.md)). Tranche 5's landmarks are listed in [LANDMARKS.md](LANDMARKS.md) with
+what each is built from and what it is not. **Not checked by anyone who knows the place**, so none is called
+accurate.
 
 ## Open decisions (the owner's)
 

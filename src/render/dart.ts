@@ -2,6 +2,8 @@ import { buildBayardsCoveFort } from './bayards';
 import { NOSS_HALL_AT, buildNossLettering } from './noss';
 import { ROYAL_CASTLE_AT, buildRoyalCastleLettering } from './royalCastle';
 import { buildFrontSign } from './signs';
+import { buildAnchorstone, buildFerryBoatInnSign } from './dittisham';
+import { buildDarthavenYard } from './darthaven';
 import { buildStation } from './station';
 import { Boatfloat, boatfloatWalls, missingBasinWalls } from './boatfloat';
 import * as THREE from 'three';
@@ -40,7 +42,7 @@ import { RoadNetwork } from './roads';
 import { buildRdycClub, buildRdycPines, buildRdycPontoonGear, rdycForeshore, rdycKeepOut, rdycPlatformAt, type RdycClub } from './rdyc';
 import { buildRoyalDart, passengerPierAsDrawn, type RoyalDart } from './royalDart';
 import { MASK_MARGIN_M } from './water';
-import { Kit, NOSS, WIN, battlements, buildExtra, corniceBalustrade, insetRingAdaptive, landmarkFor, longAxisDeg, simplifyRing, type Look, notABuilding } from './landmarks';
+import { Kit, NOSS, WIN, battlements, buildExtra, cornice, corniceBalustrade, insetRingAdaptive, landmarkFor, longAxisDeg, partsOf, simplifyRing, type LandmarkSpec, type Look, notABuilding } from './landmarks';
 import type { WakeMap } from './wakeMap';
 import type { SeaUniforms } from './boatWater';
 import { DetailCuller } from './detail';
@@ -654,12 +656,12 @@ export class DartScene {
     // in Dartmouth), the hidden building or wall is left out. Drawn, two surfaces in one place take turns to show as
     // the view moves (owner, 11 Nov 2026: "flickering on BRNC").
     const cover = buildingCover(f.buildings);
-    f.buildings.forEach((bData, idx) => {
+    type BuildingRecord = (typeof f.buildings)[number];
+    const drawOne = (bData: BuildingRecord, idx: number, spec: LandmarkSpec | undefined) => {
       const ring = bData.r;
       if (ring.length < 3) return;
       if (cover.inside(idx)) return;
       // A landmark may correct the data's heights where photographs show them wrong (src/render/landmarks.ts).
-      const spec = landmarkFor(ring);
       const hSpec = spec?.heights;
       const b0 = hSpec ? { ...bData, b: hSpec.base, t: hSpec.top, e: hSpec.eaves } : bData;
       let b = b0;
@@ -703,7 +705,7 @@ export class DartScene {
         return (a >= 0 ? [...ring] : [...ring].reverse()) as [number, number][];
       })();
       if (look?.shape === 'g' && b0.t - b0.b > 3) {
-        const bearing = longAxisDeg(ring);
+        const bearing = look.ridgeDeg ?? longAxisDeg(ring);
         const t = (bearing * Math.PI) / 180;
         const across = ring.map(([e, n]) => e * Math.cos(t) - n * Math.sin(t));
         const width = Math.max(...across) - Math.min(...across);
@@ -842,6 +844,7 @@ export class DartScene {
         for (const d of [6, 4, 2.5]) if ((inner = insetRingAdaptive(outer, d))) break;
         for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, eavesP, eavesP, !party(i));
         if (look.parapet === 'cornice-balustrade') corniceBalustrade(kit, pts as [number, number][], eavesP, 0xe6e0d0);
+        if (look.parapet === 'cornice') cornice(kit, pts as [number, number][], eavesP, look.walls);
         if (inner) {
           flatTop(pts as [number, number][], () => eavesP - 0.05);
           for (let i = 0; i < outer.length; i++) {
@@ -939,6 +942,16 @@ export class DartScene {
       }
       for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, b.t, b.t, !party(i));
       flatTop(pts, () => b.t);
+    };
+    f.buildings.forEach((bData, idx) => {
+      const spec = bData.r.length >= 3 ? landmarkFor(bData.r) : undefined;
+      // A footprint that holds several buildings (a terrace mapped as one outline): each drawn as itself
+      // (graphics tranche 5, src/render/landmarks.ts partsOf).
+      if (spec?.parts) {
+        for (const p of partsOf(spec, bData.r, spec.heights?.base ?? bData.b)) drawOne({ ...bData, r: p.ring, w: undefined, s: undefined, e: undefined, d: undefined }, idx, p.spec);
+        return;
+      }
+      drawOne(bData, idx, spec);
     });
     const mat = buildingMaterial(this.buildingUniforms);
     for (const t of tiles.values()) {
@@ -1006,10 +1019,32 @@ export class DartScene {
       const cn = r.reduce((a, p) => a + p[1], 0) / r.length;
       this.fixed.add(buildStation(r, this.groundAt(ce, cn)));
     }
+    // Dittisham's Quay: the Ferry Boat Inn's name board and the Anchorstone Café (graphics tranche 5,
+    // src/render/dittisham.ts).
+    const fbi = buildFerryBoatInnSign(f.buildings);
+    if (fbi) {
+      this.fixed.add(fbi);
+      this.fixed.add(buildAnchorstone((e, n) => this.groundAt(e, n)));
+    }
+    // Dart Haven Marina: its name across the chandlery's front, and the boatyard with its travel hoist and boats ashore
+    // (graphics tranche 5, src/render/darthaven.ts).
+    const chandlery = f.buildings.find((b) => landmarkFor(b.r)?.id === 'darthaven-chandlery');
+    if (chandlery) {
+      const base = landmarkFor(chandlery.r)?.heights?.base ?? chandlery.b;
+      const ring = ccwOf(chandlery.r);
+      for (const [text, along] of [['DARTHAVEN CHANDLERY', -5.5], ['DARTHAVEN MARINA', 5.5]] as const) {
+        this.fixed.add(buildFrontSign(`darthaven-${along < 0 ? 'chandlery' : 'marina'}-sign`, ring, { text, y: base + 2.75, faceDeg: 285, width: 7, height: 0.6, fg: '#1f3b66', along, font: '700 110px Arial, Helvetica, sans-serif' }));
+      }
+      const yard = buildDarthavenYard(this.input.detail === 'low');
+      this.yardBoats = yard.boats;
+      this.fixed.add(yard.group);
+    }
     for (const b of namedBerths()) this.floating.add(b);
   }
 
   private skipList?: THREE.Object3D[];
+  /** Dart Haven's boats ashore (src/render/darthaven.ts). */
+  private yardBoats?: BerthedFleet;
 
   /** Small scenery left out of the water's reflection (graphics tranche 4): people, cars, sleepers, cleats. */
   reflectionSkip(): readonly THREE.Object3D[] {
@@ -1367,6 +1402,8 @@ export class DartScene {
     }
     this.boats?.setWind(u.windFromDir);
     this.boats?.update(u.camera);
+    this.yardBoats?.setWind(u.windFromDir);
+    this.yardBoats?.update(u.camera);
     this.boats?.updateVanes(u.windAt, u.windSpeed ?? 5, u.time);
     // Steam trains: smoke drifts downwind (about 3 m/s, E).
     this.railway?.update(u.epochMs, u.time, { e: -Math.sin(u.windFromDir) * 3, n: -Math.cos(u.windFromDir) * 3 });

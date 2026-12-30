@@ -21,6 +21,8 @@ export interface SignSpec {
   /** A darker edge round the letters (gold leaf on a light front). */
   edge?: string;
   font?: string;
+  /** Moved along the wall from its middle (m, towards the wall's end on the right as you face it); default 0. */
+  along?: number;
 }
 
 function signTexture(s: SignSpec, w: number): THREE.Texture | undefined {
@@ -58,10 +60,11 @@ export function buildFrontSign(name: string, ring: readonly [number, number][], 
   const [a, b] = facingDir(ring, spec.faceDeg);
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (len < 1) return group;
-  const mid: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  // Outward: right of a→b on a counter-clockwise ring.
+  // Outward: right of a→b on a counter-clockwise ring. Facing the wall from outside, b is on the right.
   const oe = (b[1] - a[1]) / len;
   const on = -(b[0] - a[0]) / len;
+  const shift = (spec.along ?? 0) / len;
+  const mid: [number, number] = [(a[0] + b[0]) / 2 + (b[0] - a[0]) * shift, (a[1] + b[1]) / 2 + (b[1] - a[1]) * shift];
   const w = Math.min(spec.width, len * 0.9);
   const tex = signTexture(spec, w);
   const mat = tex

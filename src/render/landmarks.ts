@@ -34,10 +34,18 @@ export type Extra =
   | { kind: 'bay'; a: [number, number]; b: [number, number]; f: number; width: number; depth: number; fromM: number; toM: number; walls: number; frame: number; dome?: number }
   /** A chimney stack (brick, E) with pots, from `fromM` to `toM` (m ODN). */
   | { kind: 'stack'; at: [number, number]; w: number; d: number; bearingDeg: number; fromM: number; toM: number; colour: number }
-  /** A paved terrace at `floorM` (m ODN) out from the wall a→b, with a rail along its edge and tables with parasols. */
-  | { kind: 'terrace'; a: [number, number]; b: [number, number]; floorM: number; depth: number; tables: number }
+  /**
+   * A paved terrace at `floorM` (m ODN) out from the wall a→b, with a rail along its edge and tables with parasols;
+   * `glass` for a glass balustrade, `downToM` to carry its front down as a wall to that height.
+   */
+  | { kind: 'terrace'; a: [number, number]; b: [number, number]; floorM: number; depth: number; tables: number; glass?: boolean; downToM?: number; deck?: number }
   /** A clock face (radius m) centred at `at`, `y` (m ODN), facing the bearing `facingDeg`: dark dial, gilt ring and hands. */
-  | { kind: 'clock'; at: [number, number]; y: number; radius: number; facingDeg: number };
+  | { kind: 'clock'; at: [number, number]; y: number; radius: number; facingDeg: number }
+  /**
+   * A colonnade or porch: `columns` round columns on a line `depth` m out from the wall a→b, from `fromM` to `toM`
+   * (m ODN), carrying an entablature and a flat roof back to the wall (graphics tranche 5).
+   */
+  | { kind: 'portico'; a: [number, number]; b: [number, number]; depth: number; fromM: number; toM: number; columns: number; radius: number; colour: number; roof: number };
 
 export interface Look {
   /** sRGB colours. */
@@ -48,7 +56,22 @@ export interface Look {
   shape?: 'p' | 'g' | 'f';
   /** For 'p' and 'g': eaves below the data's top (m). */
   roofDrop?: number;
-  parapet?: 'battlements' | 'corbelled-battlements' | 'cornice-balustrade';
+  parapet?: 'battlements' | 'corbelled-battlements' | 'cornice-balustrade' | 'cornice';
+  /** For 'g': the ridge's bearing (deg), where it is not the footprint's long axis (the parts of a terrace). */
+  ridgeDeg?: number;
+}
+
+/**
+ * One of several buildings drawn in one footprint (graphics tranche 5): a terrace that OSM maps as one outline, or a
+ * church's aisles side by side. A slice of the footprint from fraction f[0] to f[1] of its length, measured from the
+ * end nearest the spec's `parts.from`, with its own look and heights.
+ */
+export interface Part extends Partial<Look> {
+  name: string;
+  f: [number, number];
+  /** Eaves and top (m ODN); the base is the footprint's. */
+  heights?: { eaves: number; top: number };
+  extras?: (base: number, top: number, ring: [number, number][]) => Extra[];
 }
 
 export interface LandmarkSpec extends Look {
@@ -59,15 +82,23 @@ export interface LandmarkSpec extends Look {
   heights?: { base: number; eaves: number; top: number };
   /** Extras, given the footprint's base and top (m ODN) and its ring (counter-clockwise). */
   extras?: (base: number, top: number, ring: [number, number][]) => Extra[];
+  /**
+   * Several buildings in this footprint: slices along its long axis (or across it, `across`), measured from the end
+   * nearest `from` (src/render/landmarks.ts partsOf).
+   */
+  parts?: { from: [number, number]; across?: boolean; list: Part[] };
   source: string;
+  /** What the model is not: the limits of what the footprint and the photographs show (graphics tranche 5). */
+  isNot?: string;
 }
 
 const BRICK = 0x9a4d3c;
 const PORTLAND = 0xe6e0d0;
 // Slate as it reads in the owner's photographs: mid grey (a bluer or darker slate turns navy under the sky).
 const SLATE = 0x4a4743;
-// Grey-buff rubble, as the castles and St Petrox look in the photographs.
-const RUBBLE = 0x777168;
+// Grey-buff rubble, as the castles and St Petrox look in the photographs (lightened in tranche 5 to the sunlit
+// stone of Geograph LM15–LM18).
+const RUBBLE = 0x857f74;
 const LEAD = 0x6f7d78;
 
 /** The bespoke landmarks (positions in the OSM footprints; see SOURCES.md for each description). */
@@ -98,9 +129,18 @@ export const LANDMARKS: LandmarkSpec[] = [
     win: WIN.slit,
     shape: 'f',
     parapet: 'battlements',
-    // The square tower rising behind the round gun tower, as the owner's photographs show it from the river.
-    extras: (base, top) => [{ kind: 'tower', at: [523, -633], w: 8, d: 8, bearingDeg: 30, fromM: base, toM: top + 4.5, top: 'battlements', walls: RUBBLE, dressing: 0x8b857a }],
-    source: 'Dartmouth Castle gun tower (1481): stone artillery tower, round and square towers together at the water (Historic England photograph captions, via search; the owner\'s photographs). Battlement spacing and the square tower\'s height E.',
+    // The walls between the towers lower than the towers (Geograph LM15–LM18): the data's top is the square tower's.
+    heights: { base: 1, eaves: 9.5, top: 9.5 },
+    // The square tower rising behind the round gun tower, as the owner's photographs show it from the river, with a
+    // stair turret standing above its battlements at one corner; the round gun tower on the outline's rounded east
+    // end, facing the river (LM15, LM16).
+    extras: (base) => [
+      { kind: 'tower', at: [523, -633], w: 8, d: 8, bearingDeg: 30, fromM: base, toM: base + 14.5, top: 'battlements', walls: RUBBLE, dressing: 0x8b857a },
+      { kind: 'tower', at: [525.6, -637.4], w: 2.8, d: 2.8, bearingDeg: 30, fromM: base + 12, toM: base + 18, top: 'battlements', walls: RUBBLE, dressing: 0x8b857a },
+      { kind: 'turret', at: [537.4, -637.6], radius: 4.0, sides: 20, fromM: base, toM: base + 10.6, walls: RUBBLE },
+    ],
+    source: 'Dartmouth Castle gun tower (1481): stone artillery tower, round and square towers together at the water (Historic England photograph captions, via search; the owner\'s photographs; Geograph LM15–LM18 from the river). Battlement spacing, the towers\' heights and the stair turret\'s size E.',
+    isNot: 'Not a survey of the castle: which part of the outline is the round tower, the heights, the gun ports and the turret are read from photographs (E). The Old Battery\'s guns and the lighthouse are not modelled.',
   },
   {
     id: 'dartmouth-castle-battery',
@@ -152,27 +192,45 @@ export const LANDMARKS: LandmarkSpec[] = [
   {
     id: 'st-petrox',
     at: [509, -648],
-    // Limewashed walls under slate, as the owner's aerial photograph shows (the tower in grey stone).
-    walls: 0xd6d2c8,
+    // Limewashed walls under slate, as the owner's aerial photograph shows (the tower in grey stone); the river end
+    // shows two gables side by side, a nave and aisle each under its own roof (Geograph LM15, LM16, LM18): three
+    // ridges on the long axis (E: the third, out of sight from the river, from the outline's width).
+    walls: 0xd9d1bb,
     roof: SLATE,
     win: WIN.tall,
     shape: 'g',
     roofDrop: 0,
-    // Nave and chancel low; the data's top is the tower (two-stage west tower, embattled).
-    extras: (base, top) => [{ kind: 'tower', at: [500, -645], w: 5, d: 5, bearingDeg: 75, fromM: base, toM: top, top: 'battlements', walls: RUBBLE, dressing: 0x8b857a }],
-    source: 'St Petrox church (1641): two-stage west tower, round-arched windows (listed building description, via search). Tower position at the west end and its size E.',
+    heights: { base: 8, eaves: 12.6, top: 16.2 },
+    parts: {
+      from: [512, -656],
+      across: true,
+      list: [
+        {
+          name: 'south-aisle',
+          f: [0, 0.34],
+          // The two-stage west tower, embattled (the data's top).
+          extras: (base) => [{ kind: 'tower', at: [500, -645], w: 5, d: 5, bearingDeg: 75, fromM: base, toM: 23, top: 'battlements', walls: RUBBLE, dressing: 0x8b857a }],
+        },
+        { name: 'nave', f: [0.34, 0.68] },
+        { name: 'north-aisle', f: [0.68, 1] },
+      ],
+    },
+    source: 'St Petrox church (1641): two-stage west tower, round-arched windows (listed building description, via search); gables side by side at the east end (Geograph LM15, LM16, LM18). Tower position at the west end, its size and the aisles\' widths E.',
+    isNot: 'The window tracery, the churchyard and the tower\'s stages are not modelled; the third gable is inferred (E).',
   },
   {
     id: 'kingswear-castle',
     at: [965, -668],
-    walls: 0x56524d,
-    roof: 0x56524d,
+    // Grey-buff slate rubble as it reads in daylight (Geograph LM19; it was drawn near-black before tranche 5).
+    walls: 0x857d71,
+    roof: 0x857d71,
     win: WIN.slit,
     shape: 'f',
     parapet: 'corbelled-battlements',
     // The octagonal stair turret on the north-west corner (the round part of the footprint).
     extras: (base, top) => [{ kind: 'turret', at: [956, -657], radius: 3, sides: 8, fromM: base, toM: top + 3, walls: 0x56524d }],
-    source: 'Kingswear Castle (1491–1502): square on plan, corbelled embattled parapet, octagonal stair turret on the north-west corner; slate rubble with red sandstone dressings (Historic England list entry 1108543, via search). Turret height E.',
+    source: 'Kingswear Castle (1491–1502): square on plan, corbelled embattled parapet, octagonal stair turret on the north-west corner; slate rubble with red sandstone dressings (Historic England list entry 1108543, via search; Geograph LM19). Turret height E.',
+    isNot: 'The gun ports, the red sandstone dressings and the later house against it are not modelled; heights are the data\'s.',
   },
   {
     id: 'rdyc',
@@ -472,6 +530,172 @@ export const LANDMARKS: LandmarkSpec[] = [
       source: "Sandquay: the dark green timber sheds at the water's edge behind the Hindostan's berth (the owner's photograph, 5 Nov 2026). Colours E.",
     }),
   ),
+  // ---- Dittisham, the Quay (graphics tranche 5): Geograph photographs LM1–LM8 (docs/SOURCES.md, licences there). The
+  // pub and its neighbours are one OSM outline (26 m along the shore); the photographs show three houses under one
+  // roofline, the Ferry Boat Inn at the south end, and north of them a row of lower painted cottages to the jetty.
+  {
+    id: 'dittisham-quay-terrace',
+    at: [-1597, 3823],
+    walls: 0x8a8580,
+    roof: SLATE,
+    win: WIN.sash,
+    shape: 'g',
+    // Three storeys below the eaves in every photograph; the data's top (8 m over the quay) is too low for that (E).
+    heights: { base: 3.2, eaves: 11.0, top: 13.5 },
+    parts: {
+      from: [-1592, 3810],
+      list: [
+        {
+          name: 'ferry-boat-inn',
+          f: [0, 0.27],
+          walls: 0xe3a2bd,
+          // The bar's wide window in a flat-topped bay on the front, under a dark fascia (LM3).
+          extras: (base, _top, ring) => {
+            const [a, b] = facingDir(ring, 67);
+            return [
+              { kind: 'bay', a, b, f: 0.5, width: 3.4, depth: 1.1, fromM: base + 0.15, toM: base + 2.8, walls: 0xe3a2bd, frame: 0x24262a },
+              ridgeStack(ring, [-1592, 3810], 0.92, 157, 12.2, 14.7),
+            ];
+          },
+        },
+        { name: 'stone-house', f: [0.27, 0.65], extras: (_b, _t, ring) => [ridgeStack(ring, [-1592, 3810], 0.95, 157, 12.2, 14.7)] },
+        { name: 'cream-house', f: [0.65, 1], walls: 0xede3c3, extras: (_b, _t, ring) => [ridgeStack(ring, [-1592, 3810], 0.94, 157, 12.2, 14.7)] },
+      ],
+    },
+    source:
+      "Dittisham, the Quay: the Ferry Boat Inn (pink, its name on a dark board across the front, the bar's window in a bay), then a grey stone house and a cream one, three storeys under one slate roofline (Geograph LM1–LM5, LM8). The OSM outline is the three together; where each house starts is read from the photographs (E: about 7, 10 and 9 m).",
+    isNot:
+      'Not a survey: the split between the three houses, the heights, the bay and the stacks are read from photographs (E). The side wall\'s painted lettering, the porch, hanging baskets and the slipway steps are not modelled.',
+  },
+  {
+    id: 'dittisham-quay-cottages',
+    at: [-1606, 3845],
+    walls: 0xf0eee6,
+    roof: SLATE,
+    win: WIN.sash,
+    shape: 'g',
+    ridgeDeg: 157,
+    heights: { base: 2.5, eaves: 7.9, top: 10.4 },
+    parts: {
+      from: [-1604, 3839],
+      list: [
+        { name: 'blue', f: [0, 0.17], walls: 0xa7c6dc, extras: (_b, _t, ring) => [ridgeStack(ring, [-1604, 3839], 0.9, 157, 9.4, 11.4)] },
+        { name: 'pink', f: [0.17, 0.33], walls: 0xe8bac7, extras: (_b, _t, ring) => [ridgeStack(ring, [-1604, 3839], 0.9, 157, 9.4, 11.4)] },
+        { name: 'white', f: [0.33, 0.5] },
+        { name: 'yellow', f: [0.5, 0.7], walls: 0xeee0b0, extras: (_b, _t, ring) => [ridgeStack(ring, [-1604, 3839], 0.9, 157, 9.4, 11.4)] },
+        { name: 'grey-house', f: [0.7, 1], walls: 0xcfcdc6, heights: { eaves: 9.6, top: 12.2 } },
+      ],
+    },
+    source:
+      "Dittisham, the Quay north of the Ferry Boat Inn: a row of two-storey cottages painted blue, pink, white and pale yellow, and a taller house at the north end, under slate (Geograph LM5–LM7). One OSM outline; the houses' widths and order are read from the photographs (E).",
+    isNot: 'Not each house as built: the widths, colours in order, porches, dormers and the heights are estimates from photographs (E).',
+  },
+  {
+    id: 'dittisham-gothic-house',
+    at: [-1607, 3808],
+    walls: 0xb4cdd0,
+    roof: SLATE,
+    win: WIN.tall,
+    shape: 'g',
+    source: "The pale blue house with pointed (Gothic) windows beside the Ferry Boat Inn, up the lane from the Quay (Geograph LM3, LM2). That it is this OSM outline is an estimate (E).",
+    isNot: 'Its window tracery and porch are not modelled; the colour is from one photograph (E).',
+  },
+  // ---- Greenway (graphics tranche 5): Geograph LM10–LM14.
+  {
+    id: 'greenway-house',
+    at: [-1025, 3770],
+    walls: 0xeeece5,
+    roof: SLATE,
+    win: WIN.sash,
+    shape: 'p',
+    roofDrop: 2.0,
+    parapet: 'cornice',
+    // Three tall storeys to the cornice (LM10–LM12); the data's top is too low for them (E).
+    heights: { base: 34.8, eaves: 45.2, top: 47.2 },
+    parts: {
+      from: [-1040, 3765],
+      list: [
+        {
+          name: 'west-colonnade',
+          f: [0, 0.2],
+          roofDrop: 1.0,
+          heights: { eaves: 39.0, top: 40.0 },
+          extras: (base, _top, ring) => {
+            const [a, b] = facingDir(ring, 168);
+            return [{ kind: 'portico', a, b, depth: 2.2, fromM: base, toM: base + 3.5, columns: 4, radius: 0.26, colour: 0xf6f4ee, roof: LEAD }];
+          },
+        },
+        {
+          name: 'house',
+          f: [0.2, 0.78],
+          extras: (base, top, ring) => {
+            const [a, b] = facingDir(ring, 168);
+            const m: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+            const u: [number, number] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+            const pa: [number, number] = [m[0] - u[0] * 1.9, m[1] - u[1] * 1.9];
+            const pb: [number, number] = [m[0] + u[0] * 1.9, m[1] + u[1] * 1.9];
+            return [
+              // The door's porch on two pairs of columns (LM10, LM11).
+              { kind: 'portico', a: pa, b: pb, depth: 1.8, fromM: base, toM: base + 3.4, columns: 2, radius: 0.22, colour: 0xf6f4ee, roof: LEAD },
+              // A stack at each end of the roof (LM11).
+              { kind: 'stack', at: alongFootprint(ring, [-1040, 3765], 0.1, 78), w: 1.0, d: 2.2, bearingDeg: 168, fromM: top - 2.2, toM: top + 1.4, colour: 0xeeece5 },
+              { kind: 'stack', at: alongFootprint(ring, [-1040, 3765], 0.9, 78), w: 1.0, d: 2.2, bearingDeg: 168, fromM: top - 2.2, toM: top + 1.4, colour: 0xeeece5 },
+            ];
+          },
+        },
+        {
+          name: 'east-colonnade',
+          f: [0.78, 1],
+          roofDrop: 1.0,
+          heights: { eaves: 39.0, top: 40.0 },
+          extras: (base, _top, ring) => {
+            const [a, b] = facingDir(ring, 168);
+            return [{ kind: 'portico', a, b, depth: 2.2, fromM: base, toM: base + 3.5, columns: 4, radius: 0.26, colour: 0xf6f4ee, roof: LEAD }];
+          },
+        },
+      ],
+    },
+    source:
+      "Greenway House (National Trust): a white rendered Georgian house of three storeys and five bays under a low slate roof behind a cornice, a porch on columns at the door, and single-storey colonnades at both ends of the front (Geograph LM10–LM12; from the river LM13). The front is taken to be the outline's long south side, with the colonnades at its ends (E).",
+    isNot:
+      "Not the house as surveyed: the colonnades' depth, the column count, the heights and which outline edge is the front are read from photographs (E). The service ranges behind are drawn as part of the main block; the gardens and the lawn are not modelled.",
+  },
+  {
+    id: 'greenway-boathouse',
+    at: [-853, 3511],
+    walls: 0x8e877b,
+    roof: SLATE,
+    win: WIN.sash,
+    shape: 'g',
+    heights: { base: -0.3, eaves: 5.2, top: 7.8 },
+    source: "Greenway's boathouse on the shore below the house (OSM 'Boat House'): stone walls and a slate roof (Geograph LM14).",
+    isNot: "Its arched plunge-pool openings, the timber balcony room and the steps are not modelled; heights E.",
+  },
+  // ---- Dart Haven Marina, Kingswear (graphics tranche 5): Geograph LM20–LM23.
+  {
+    id: 'darthaven-chandlery',
+    at: [251, 285],
+    walls: 0xf2f1ec,
+    // The roof's slopes are covered in solar panels (LM23): dark blue-grey.
+    roof: 0x2f3a46,
+    win: WIN.sash,
+    shape: 'p',
+    roofDrop: 3.0,
+    heights: { base: 3.2, eaves: 9.2, top: 12.2 },
+    source: "Darthaven Marina's chandlery and office beside the railway: white walls, two storeys, a hipped roof covered in solar panels, DARTHAVEN CHANDLERY and DARTHAVEN MARINA in dark blue letters across the front (Geograph LM23). The letters are drawn by src/render/dart.ts.",
+    isNot: "The roof's shape (hipped round a flat top here), the window pattern and the heights are estimates (E); the solar panels are drawn as a dark roof, not as panels.",
+  },
+  {
+    id: 'darthaven-office',
+    at: [192, 277],
+    walls: 0xf2f1ec,
+    roof: SLATE,
+    win: WIN.sash,
+    shape: 'g',
+    source: "Darthaven Marina's reception at the head of the pontoons: a small white building under slate (Geograph LM21).",
+    isNot: 'Its roof lantern and the grey office beside it are not modelled.',
+  },
 ];
 
 /** Footprints in the building data that are not there (src/sim/env/notBuildings.ts): not drawn, not solid. */
@@ -556,6 +780,91 @@ export function longAxisDeg(ring: readonly (readonly [number, number])[]): numbe
   // Angle of the principal axis from east, then as a bearing from north.
   const th = 0.5 * Math.atan2(2 * sen, see - snn);
   return ((90 - (th * 180) / Math.PI) % 180 + 180) % 180;
+}
+
+/** A chimney stack on a terrace's ridge at fraction f along the footprint from `from`, long across the ridge (E). */
+function ridgeStack(ring: readonly (readonly [number, number])[], from: readonly [number, number], f: number, ridgeDeg: number, fromM: number, toM: number): Extra {
+  return { kind: 'stack', at: alongFootprint(ring, from, f, ridgeDeg), w: 0.6, d: 1.5, bearingDeg: (ridgeDeg + 90) % 180, fromM, toM, colour: 0x8a8580 };
+}
+
+/** The part of a ring between two lines across the bearing `axisDeg`: where lo ≤ e·sin + n·cos ≤ hi (Sutherland–Hodgman). */
+export function sliceRing(ring: readonly (readonly [number, number])[], axisDeg: number, lo: number, hi: number): [number, number][] {
+  const t = (axisDeg * Math.PI) / 180;
+  const s = Math.sin(t);
+  const c = Math.cos(t);
+  const clip = (pts: [number, number][], keep: (a: number) => boolean, at: number): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i]!;
+      const q = pts[(i + 1) % pts.length]!;
+      const ap = p[0] * s + p[1] * c;
+      const aq = q[0] * s + q[1] * c;
+      if (keep(ap)) out.push(p);
+      if (keep(ap) !== keep(aq)) {
+        const f = (at - ap) / (aq - ap);
+        out.push([p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]);
+      }
+    }
+    return out;
+  };
+  const pts = ring.map((p) => [p[0], p[1]] as [number, number]);
+  return clip(clip(pts, (a) => a >= lo, lo), (a) => a <= hi, hi);
+}
+
+/**
+ * The buildings of a footprint that holds several (graphics tranche 5): each part's ring (a slice of the footprint)
+ * and the spec it is drawn with: the footprint's spec with the part's look and heights over it. Gable ridges run on
+ * the footprint's long axis (a terrace's roof runs along it whether each house is wide or narrow).
+ */
+export function partsOf(spec: LandmarkSpec, ring: readonly (readonly [number, number])[], base: number): { ring: [number, number][]; spec: LandmarkSpec }[] {
+  if (!spec.parts) return [];
+  const ridge = spec.ridgeDeg ?? longAxisDeg(ring);
+  const axis = spec.parts.across ? (ridge + 90) % 180 : ridge;
+  const t = (axis * Math.PI) / 180;
+  const along = (p: readonly [number, number]) => p[0] * Math.sin(t) + p[1] * Math.cos(t);
+  const as = ring.map(along);
+  const lo = Math.min(...as);
+  const hi = Math.max(...as);
+  const len = hi - lo;
+  const fromHi = along(spec.parts.from) - lo > hi - along(spec.parts.from);
+  const out: { ring: [number, number][]; spec: LandmarkSpec }[] = [];
+  for (const part of spec.parts.list) {
+    const a0 = fromHi ? hi - part.f[1] * len : lo + part.f[0] * len;
+    const a1 = fromHi ? hi - part.f[0] * len : lo + part.f[1] * len;
+    const sub = sliceRing(ring, axis, a0, a1);
+    if (sub.length < 3) continue;
+    const { name, heights, extras, ...rest } = part;
+    const look: Partial<Look> = { ...rest };
+    delete (look as { f?: unknown }).f;
+    out.push({
+      ring: sub,
+      spec: {
+        ...spec,
+        ...look,
+        id: `${spec.id}:${name}`,
+        ridgeDeg: part.ridgeDeg ?? ridge,
+        heights: heights ? { base: spec.heights?.base ?? base, ...heights } : spec.heights,
+        extras,
+        parts: undefined,
+      },
+    });
+  }
+  return out;
+}
+
+/** The point at fraction f along the middle line of a footprint's long axis, from the end nearest `from`. */
+export function alongFootprint(ring: readonly (readonly [number, number])[], from: readonly [number, number], f: number, axisDeg = longAxisDeg(ring)): [number, number] {
+  const t = (axisDeg * Math.PI) / 180;
+  const u: [number, number] = [Math.sin(t), Math.cos(t)];
+  const v: [number, number] = [Math.cos(t), -Math.sin(t)];
+  const as = ring.map((p) => p[0] * u[0] + p[1] * u[1]);
+  const vs = ring.map((p) => p[0] * v[0] + p[1] * v[1]);
+  const lo = Math.min(...as);
+  const hi = Math.max(...as);
+  const fromHi = from[0] * u[0] + from[1] * u[1] - lo > hi - (from[0] * u[0] + from[1] * u[1]);
+  const a = fromHi ? hi - f * (hi - lo) : lo + f * (hi - lo);
+  const m = (Math.min(...vs) + Math.max(...vs)) / 2;
+  return [a * u[0] + m * v[0], a * u[1] + m * v[1]];
 }
 
 /**
@@ -768,6 +1077,23 @@ export function corniceBalustrade(kit: Kit, ring: readonly (readonly [number, nu
   }
 }
 
+/** A plain cornice with a low parapet over it along each edge at the eaves, as Regency houses have (sizes E). */
+export function cornice(kit: Kit, ring: readonly (readonly [number, number])[], eaves: number, hex: number): void {
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 0.8) continue;
+    const brg = (Math.atan2(b[0] - a[0], b[1] - a[1]) * 180) / Math.PI;
+    const ox = ((b[1] - a[1]) / len) * 0.12;
+    const oy = (-(b[0] - a[0]) / len) * 0.12;
+    const me = (a[0] + b[0]) / 2;
+    const mn = (a[1] + b[1]) / 2;
+    kit.box(me + ox, eaves - 0.35, mn + oy, 0.55, 0.35, len + 0.45, brg, hex);
+    kit.box(me, eaves, mn, 0.3, 0.6, len + 0.2, brg, hex);
+  }
+}
+
 function ringAround(c: [number, number], w: number, d: number, bearingDeg: number): [number, number][] {
   const t = (bearingDeg * Math.PI) / 180;
   const u = [Math.sin(t), Math.cos(t)];
@@ -934,6 +1260,28 @@ export function buildExtra(kit: Kit, x: Extra): void {
     }
     return;
   }
+  if (x.kind === 'portico') {
+    const h = x.toM - x.fromM;
+    const n = Math.max(2, x.columns);
+    for (let k = 0; k < n; k++) {
+      const f = (0.5 + k * ((len - 1) / (n - 1))) / len;
+      const pe = x.a[0] + dx * f + oe * x.depth;
+      const pn = x.a[1] + dn * f + on * x.depth;
+      kit.add(new THREE.CylinderGeometry(x.radius * 0.88, x.radius, h - 0.5, 10), new THREE.Matrix4().makeTranslation(pe, x.fromM + 0.2 + (h - 0.5) / 2, -pn), x.colour);
+      // Base and capital.
+      kit.box(pe, x.fromM, pn, x.radius * 2.6, 0.2, x.radius * 2.6, brg, x.colour);
+      kit.box(pe, x.toM - 0.3, pn, x.radius * 2.5, 0.3, x.radius * 2.5, brg, x.colour);
+    }
+    // The entablature on the columns, the flat roof back to the wall (lead, E), and a step along the front.
+    const ee = (x.a[0] + x.b[0]) / 2 + oe * x.depth;
+    const en = (x.a[1] + x.b[1]) / 2 + on * x.depth;
+    kit.box(ee, x.toM, en, x.radius * 2.6, 0.55, len, brg, x.colour);
+    const ce = (x.a[0] + x.b[0]) / 2 + oe * ((x.depth + x.radius * 1.3) / 2);
+    const cn = (x.a[1] + x.b[1]) / 2 + on * ((x.depth + x.radius * 1.3) / 2);
+    kit.box(ce, x.toM + 0.55, cn, x.depth + x.radius * 1.3, 0.18, len + 0.2, brg, x.roof);
+    kit.box(ce, x.fromM - 0.15, cn, x.depth + x.radius * 1.3, 0.15, len, brg, 0xc9c4b8);
+    return;
+  }
   if (x.kind === 'veranda') {
     const ce = (x.a[0] + x.b[0]) / 2 + oe * (x.depth / 2);
     const cn = (x.a[1] + x.b[1]) / 2 + on * (x.depth / 2);
@@ -964,15 +1312,19 @@ export function buildExtra(kit: Kit, x: Extra): void {
   if (x.kind === 'terrace') {
     const ce = (x.a[0] + x.b[0]) / 2 + oe * (x.depth / 2);
     const cn = (x.a[1] + x.b[1]) / 2 + on * (x.depth / 2);
-    // The slab, down to the ground below it; a white rail (posts and a top rail) along the outer edge.
-    kit.box(ce, x.floorM - 1.2, cn, x.depth, 1.2, len, brg, 0xb9b3a6);
+    // The slab, down to the ground below it (or as a wall to `downToM`); a rail along the outer edge: white posts
+    // and a top rail, or glass panes between posts.
+    const down = x.downToM !== undefined ? Math.max(1.2, x.floorM - x.downToM) : 1.2;
+    kit.box(ce, x.floorM - down, cn, x.depth, down, len, brg, 0xb9b3a6);
+    if (x.deck !== undefined) kit.box(ce, x.floorM, cn, x.depth - 0.1, 0.06, len - 0.1, brg, x.deck);
     const ee = (x.a[0] + x.b[0]) / 2 + oe * (x.depth - 0.1);
     const en = (x.a[1] + x.b[1]) / 2 + on * (x.depth - 0.1);
-    kit.box(ee, x.floorM + 0.95, en, 0.07, 0.07, len, brg, 0xf2f2ee);
+    kit.box(ee, x.floorM + 0.95, en, 0.07, 0.07, len, brg, x.glass ? 0x9a9a96 : 0xf2f2ee);
+    if (x.glass) kit.box(ee, x.floorM + 0.08, en, 0.03, 0.86, len, brg, 0x9fb8c0);
     const posts = Math.max(2, Math.round(len / 1.8) + 1);
     for (let k = 0; k < posts; k++) {
       const f = k / (posts - 1);
-      kit.box(x.a[0] + dx * f + oe * (x.depth - 0.1), x.floorM, x.a[1] + dn * f + on * (x.depth - 0.1), 0.06, 0.95, 0.06, brg, 0xf2f2ee);
+      kit.box(x.a[0] + dx * f + oe * (x.depth - 0.1), x.floorM, x.a[1] + dn * f + on * (x.depth - 0.1), 0.06, 0.95, 0.06, brg, x.glass ? 0x9a9a96 : 0xf2f2ee);
     }
     // Tables with parasols (navy and white), set back from the rail.
     for (let k = 0; k < x.tables; k++) {

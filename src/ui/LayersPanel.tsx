@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { SimController, UiState } from '../app/controller';
 import { useModal } from './useModal';
 import { sessionSummary } from './sessionSummary';
+import { LANDMARK_NOTES } from '../render/landmarkNotes';
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   data: { label: 'Data', cls: 'good' },
@@ -72,11 +73,26 @@ export function LayersPanel({ ctl, ui, onClose }: { ctl: SimController; ui: UiSt
             ))}
           </tbody>
         </table>
+        <h4>Landmarks</h4>
+        <p className="fine">Each is recognisable massing from its outline and photographs, not a survey. E marks an estimate.</p>
+        <table className="layers-table" data-testid="landmark-notes">
+          <thead><tr><th>Landmark</th><th>Built from</th><th>What it is not</th></tr></thead>
+          <tbody>
+            {LANDMARK_NOTES.map((l) => (
+              <tr key={l.name}>
+                <td>{l.name}</td>
+                <td>{l.builtFrom}</td>
+                <td>{l.isNot}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
         <h4>Attribution</h4>
         <ul className="attribution">
           <li>© OpenStreetMap contributors (ODbL 1.0), via Overture Maps Foundation; building footprints also from Microsoft ML Buildings (ODbL).</li>
           <li>© Environment Agency copyright and/or database right 2015. All rights reserved. Open Government Licence v3 (LIDAR terrain via Tilezen/AWS Open Data).</li>
           <li>Contains modified Copernicus Sentinel data 2025.</li>
+          <li>Landmarks drawn with reference to photographs on Geograph Britain and Ireland, CC BY-SA 2.0; the photographers are listed in docs/LANDMARKS.md.</li>
           <li>Weather: British Crown copyright, the Met Office, CC BY-SA 4.0 (when a Met Office source is used).</li>
         </ul>
         <p className="fine">Generated {d?.manifest?.generated ?? '—'} by tools/geodata/build.py. Codes: V verified, S secondary, E estimate, N not established. Not for navigation.</p>

@@ -190,3 +190,24 @@ test('optimisation (graphics tranche 4): what the hills hide is not drawn, the g
   await expect.poll(async () => (await read()).occ.hidden, { timeout: 60_000 * CI_SLOW }).toBeLessThan(start.occ.groups * 0.4);
   expect(errors).toEqual([]);
 });
+
+test('landmarks (graphics tranche 5): the Ferry Boat Inn, the Anchorstone Café and Dart Haven are drawn, each listed with its sources', async ({ page }) => {
+  test.setTimeout(180_000 * CI_SLOW);
+  const errors = await ready(page);
+  await expect.poll(() => page.evaluate(() => window.__squib!.controller.getState().dart.status), { timeout: 60_000 * CI_SLOW }).toBe('loaded');
+  const found = await page.evaluate(() => {
+    const d = (window.__squib!.controller as unknown as { view: { dart: { fixed: { getObjectByName(n: string): unknown } } } }).view.dart;
+    return ['anchorstone-cafe', 'anchorstone-sign', 'ferry-boat-inn-sign', 'darthaven-yard'].filter((n) => d.fixed.getObjectByName(n));
+  });
+  expect(found).toEqual(['anchorstone-cafe', 'anchorstone-sign', 'ferry-boat-inn-sign', 'darthaven-yard']);
+  // The Layers panel lists the eleven, what each is built from and what it is not, and credits the photographs.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: /Layers and sources/ }).click();
+  const notes = page.getByTestId('landmark-notes');
+  await expect(notes.locator('tbody tr')).toHaveCount(11);
+  for (const name of ['Dartmouth Castle', 'Ferry Boat Inn', 'Anchorstone Café', 'Greenway House']) await expect(notes).toContainText(name);
+  await expect(notes).toContainText('there is no OSM outline for the café at Dittisham');
+  await expect(page.getByRole('dialog', { name: 'Map layers and sources' })).toContainText('Geograph Britain and Ireland, CC BY-SA 2.0');
+  await page.keyboard.press('Escape');
+  expect(errors).toEqual([]);
+});

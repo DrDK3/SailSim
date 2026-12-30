@@ -211,7 +211,7 @@ Replays, links, ghosts, the club table, weekly targets and personal bests.
 
 ## Scenery and graphics
 
-The 3D scene, buildings, water and lights, traffic, and the scene's performance. **Scenery is frozen** (#29): no new buildings, vehicles, people, trains or landmarks; fixes only where performance, looks or occlusion need them.
+The 3D scene, buildings, water and lights, traffic, and the scene's performance. The scenery freeze (#29, 21 Nov 2026) was lifted by the owner on 30 Dec 2026 for graphics tranches 5 and 6 (landmarks and living scenery).
 
 | # | Issue | Impact | Next step |
 |---|---|---|---|

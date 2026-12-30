@@ -390,3 +390,23 @@ validation session #28). The spinnaker's colours and panels are the simulator's 
 drawn in code: no third-party image or pattern. The hoist, fill and collapse sounds are synthesised in code
 (src/render/audio.ts): no recording was added (public/audio/manifest.json is unchanged).
 
+
+## The landmarks (graphics tranche 5, 30 Dec 2026)
+
+Photographs looked at to draw the eleven landmarks of the graphics brief. All are on Geograph Britain and Ireland
+under CC BY-SA 2.0; none is shipped, and the models are drawn in code. The full list, with each photograph's title,
+photographer, date and use, is in **docs/LANDMARKS.md** (LM1–LM24). Fetched with Geograph's public syndicator
+(`https://www.geograph.org.uk/syndicator.php?q=…&format=JSON`) and the images' own pages, 30 Dec 2026.
+
+| ID | Source | URL | Date | Access | What it gives |
+|---|---|---|---|---|---|
+| LM1–LM8 | Geograph photographs of the Quay at Dittisham and the Ferry Boat Inn (Tom Jolliffe, David Martin, N Chadwick, Bill Boaden, Anthony O'Neil, k g brewster, Gerald Massey, David Smith), CC BY-SA 2.0 | docs/LANDMARKS.md | 2006–2016 | Downloaded and looked at here | The terrace's three houses (pink pub, grey stone, cream), the cottages' colours in order, the pub's board and bay window, the Gothic house |
+| LM9 | N Chadwick, "Anchorstone Cafe", Geograph 3201797, CC BY-SA 2.0 | https://www.geograph.org.uk/photo/3201797 | 2012 | As above | The café's kiosk, deck, marquee and board, and its place at Dittisham (there is no OSM outline for it there) |
+| LM10–LM14, LM24 | Geograph photographs of Greenway House and its boathouse (Derek Harper, David M Clark, Derek Voller, Stephen Craven, Graham Taylor, Martin Dawes), CC BY-SA 2.0 | docs/LANDMARKS.md | 2007–2025 | As above | Three storeys and five bays, the colonnades and porch, the stacks; how little shows from the river |
+| LM15–LM19 | Geograph photographs of Dartmouth Castle, St Petrox and Kingswear Castle (David Hawgood, DS Pugh, Martin Dawes, Derek Harper), CC BY-SA 2.0 | docs/LANDMARKS.md | 2006–2025 | As above | The castle's round and square towers and stair turret; St Petrox's gables; Kingswear Castle's grey-buff stone |
+| LM20–LM23 | Geograph photographs of Darthaven Marina (Stephen Craven, jeff collins), CC BY-SA 2.0 | docs/LANDMARKS.md | 2015–2021 | As above | The chandlery's white walls, solar roof and lettering; the reception; the yard and its hoist |
+| G1 (used again) | Overture Maps release 2026-10-21.0, buildings (OpenStreetMap outlines) | as G1 | 2026 | Cached extract | The landmarks' outlines, including the outlines that hold several buildings (the Quay terrace, the cottages, Greenway House) |
+
+**Not established:** that any landmark is geographically accurate. Nobody who knows the place has checked them
+(docs/LANDMARKS.md). **Not reachable from here:** Wikimedia Commons' API ("too many requests") and Overpass (the
+connection failed three times), so no Commons images and no fresh OSM query were used.

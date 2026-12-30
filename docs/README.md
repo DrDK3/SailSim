@@ -12,6 +12,7 @@ current document, the current one holds.
 | [STATUS.md](STATUS.md) | What it does, how far to trust it, open decisions, what needs people |
 | [OUTSTANDING_ISSUES.md](OUTSTANDING_ISSUES.md) | Open issues by area ([archive](OUTSTANDING_ISSUES_ARCHIVE.md) for closed ones) |
 | [GRAPHICS_ROADMAP.md](GRAPHICS_ROADMAP.md) | The graphics fidelity programme (Dec 2026): the shared sea, the wake map, the five presets, the plan for the rest and the owner's decisions |
+| [LANDMARKS.md](LANDMARKS.md) | The eleven landmarks (graphics tranche 5): what each is drawn from and what it is not, and the photographs with their licences |
 | [HANDOVER_23NOV_REPORT.md](HANDOVER_23NOV_REPORT.md) | The design handover's 36 items (23 Nov 2026) |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Hosting, workflows, the release gate, costs |
 | [COST_LEDGER.md](COST_LEDGER.md) | Dated costs by kind (a template awaiting the owner's figures) |

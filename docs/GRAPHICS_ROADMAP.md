@@ -122,7 +122,7 @@ Where the water is shallow enough, the bed shows through it:
 
 - **Refraction:** the line of sight bends at the surface (Snell's law, by the per-pixel normal) and is followed down to
   the bed. The bed's height is the depth grid the physics uses, so no extra drawing pass is needed and nothing is
-  copied from the screen (§5).
+  copied from the screen (§6).
 - **Depth colour and transparency:** the bed's light is absorbed along the path down and back. River water is
   browner and murkier than the bay's (E); the change runs from north −760 to −1150 m, about the harbour mouth (E).
 - **The bed itself:** mud with weed and shingle in the river; sand with ripples and shingle in the bay.
@@ -640,7 +640,86 @@ the towns.
 - **The traffic's models** are now the largest part of the geometry (43 MB on every preset). They are kept as
   twelve liveries of each size; colouring one model per size for each vessel would save most of it.
 
-## 5. Technique choices
+## 5. Tranche 5: landmarks
+
+The owner lifted the scenery freeze on 30 Dec 2026 for this tranche and the next. The eleven landmarks of the brief
+are listed in **docs/LANDMARKS.md**, each with what it is drawn from and what it is not, and the same notes are in
+the app's Layers panel. The claim for each is recognisable massing from its outline and photographs; none is called
+accurate, as nobody who knows the place has checked them.
+
+### 5.1 Sources
+
+- **Outlines:** OpenStreetMap's, from the cached Overture extract (docs/SOURCES.md G1). Overpass could not be
+  reached from here (the connection failed three times), so no fresh query was made.
+- **Photographs:** 24 on Geograph, all CC BY-SA 2.0 (docs/LANDMARKS.md LM1–LM24). Wikimedia Commons refused
+  automated requests ("too many requests"). Geograph's subject positions were used with the outlines to tell which
+  outline is which building.
+- None of the photographs is shipped. The models are drawn in code.
+
+### 5.2 What was built
+
+- **Outlines holding several buildings** are drawn in parts (`LandmarkSpec.parts`, `partsOf`, `sliceRing` in
+  `src/render/landmarks.ts`): slices along or across the outline, each with its own walls, roof, heights and details.
+  The slices tile the outline exactly. Used for the Quay terrace and the cottages at Dittisham, St Petrox and Greenway
+  House.
+- **Dittisham:** the Quay terrace is the Ferry Boat Inn (pink, its board across the front, the bar's bay window), a
+  grey stone house and a cream one. The cottages north of it are blue, pink, white, yellow and a taller grey house. A
+  pale blue house with pointed windows stands behind the pub.
+- **The Anchorstone Café** has no outline at Dittisham. It is a bespoke model (`src/render/dittisham.ts`): a timber
+  kiosk with a glazed front and a deck on the sea wall, a white marquee and its name board, placed within about 12 m
+  of its photograph's reference. The OSM outline named for the café is in Dartmouth by the North Embankment. It is
+  unverified, and it is drawn there as an ordinary building (§8 item 3).
+- **Greenway House:** a white three-storey block of five bays behind a cornice, between single-storey colonnades on
+  columns, a porch at the door, and a stack at each end. From the river it shows only through the trees, as the
+  photographs show it (LM24). Its boathouse is stone under slate.
+- **Dartmouth Castle:** the square tower (14.5 m above its base, E), a stair turret rising above it, and the round
+  tower at the water, with lower walls between. **St Petrox:** three gables side by side and its west tower.
+  **Kingswear Castle:** grey-buff, as in daylight; it was near-black before.
+- **Dart Haven Marina:** the chandlery (white, a dark solar roof, DARTHAVEN CHANDLERY and DARTHAVEN MARINA across the
+  front), the reception, and an illustrative boatyard: a blue travel hoist with a motor cruiser in its slings, and
+  three boats on stands (`src/render/darthaven.ts`).
+- **Unchanged:** the Dartmouth and Kingswear waterfronts, Noss and Sandquay. They were already built from the owner's
+  photographs and the Geograph pictures V2–V7; docs/LANDMARKS.md lists them.
+
+### 5.3 Checks
+
+- **Pictures** of each landmark were taken before and after, from the water, on High at midday (software renderer),
+  and compared with the photographs. Dittisham's Quay reads in the photographs' order and colours. Greenway House is
+  hidden from mid-river as it is in LM24, and shows from its lawn.
+- **Tests:** `tests/render/landmarks5.test.ts` (the slices tile their outline; the pub is the south end of the
+  terrace, nearest the photographs' reference; Greenway's parts; the café's place; the signs; the notes for all
+  eleven, none claiming accuracy) and an end-to-end check (`tests/e2e/graphics.spec.ts`).
+
+### 5.4 Measurements
+
+Tranche 4's build (dfee440) and this one were served side by side and timed in turn by the method of §1.5
+(`tools/gfx-bench.mjs`, ms for four frames, 1280 × 720, software renderer), twice, in the opposite order the second
+time, on Low and High. The machine was busier and less steady than for §4.6: the same build's two runs differed by up
+to 45%, so only a difference larger than that would show.
+
+| View | Low, tranche 4 | Low, tranche 5 | High, tranche 4 | High, tranche 5 |
+| --- | --- | --- | --- | --- |
+| Start Bay, chase camera | 341, 444 | 424, 374 | 956, 1027 | 751, 778 |
+| Start Bay, behind the wake | 365, 535 | 347, 396 | 890, 849 | 843, 798 |
+| River, chase camera | 577, 655 | 567, 752 | 1603, 1822 | 1521, 1436 |
+| Harbour from the drone | 695, 605 | 654, 678 | 2134, 2130 | 1953, 1588 |
+| Start Bay, towards the harbour mouth | 379, 406 | 387, 478 | 1000, 749 | 794, 741 |
+
+- **No change in the time** beyond the spread between runs, on either preset.
+- **Draw calls:** 2 or 3 more where the harbour is in view (the boatyard's boats and the lettered boards), none at sea.
+  **Triangles:** under 0.01 M more.
+- **Texture memory:** 0.6 MB more on Low, 2.5 MB more on High, for the four lettered boards (the Ferry Boat Inn,
+  the Anchorstone Café and Dart Haven's two). **Geometries:** about 34 more (the boatyard's models and the boards).
+- Dittisham and Greenway are 3 to 4 km up the river from all five views, so these views barely see their changes. No
+  view there was timed.
+
+### 5.5 Not done
+
+- **Nobody who knows the place has checked any landmark.** That is what would let any of them be called accurate.
+- **Interiors, gardens, gun ports, window tracery, hanging baskets, the solar panels as panels**: not modelled.
+- **Commons images and a fresh OSM query**: not reachable from here (§5.1).
+
+## 6. Technique choices
 
 | Technique | Used? | Why |
 | --- | --- | --- |
@@ -656,15 +735,16 @@ the towns.
 | **Occlusion by sight lines over the ground** | Yes (tranche 4) | The hills are the occluders that matter, and the ground is known in advance. Sight lines from the camera over 64 m cells cost about 10 ms each time the camera moves 30 m, spread over frames, and hold for the camera's own height (§4.2). |
 | **GPU occlusion queries** | No | In WebGL2 a query's answer comes a frame or more late, so things pop in at the edge of a hill, and each query is a draw call of its own. |
 
-## 6. The programme for the rest
+## 7. The programme for the rest
 
-Each tranche is a branch and a draft PR for the owner. Tranche 5 needs the scenery freeze lifted (§7).
+Each tranche is a branch and a draft PR for the owner. The owner lifted the scenery freeze on 30 Dec 2026 for tranches 5
+and 6.
 
 ### Tranche 2: water, the rest (done, §2)
 
 Done as planned, with three differences:
 
-- **Refraction** is traced to the bed in the shader, not done with a screen copy (§5).
+- **Refraction** is traced to the bed in the shader, not done with a screen copy (§6).
 - **The physics' copy of the wakes** is the trails' formula run on the boats' and vessels' recorded tracks, rather
   than a read of the wake map. The two share the formula and the sizes, so they agree.
 - **Added:** the stream's lines on the water, and the fix for a breaking sea from a light air on a strong ebb (§2.4).
@@ -692,36 +772,13 @@ Done as planned, with these differences:
   - the shadow maps' farther cascades redrawn on alternate frames;
   - the fix for the ground's detail levels, which all switched by the distance from the map's origin.
 
-### Tranche 5: landmarks (needs the scenery freeze lifted)
+### Tranche 5: landmarks (done, §5)
 
-The eleven named landmarks:
+The eleven landmarks, from their outlines and 24 Geograph photographs, each labelled with what it is not
+(docs/LANDMARKS.md). The Anchorstone Café's outline turned out to be in Dartmouth: the café is drawn at Dittisham
+from its photograph, and the outline is left as an ordinary building.
 
-- Dartmouth Castle;
-- Kingswear Castle;
-- the Dartmouth waterfront;
-- the Kingswear waterfront;
-- Noss on Dart Marina;
-- Dart Haven Marina;
-- Sandquay;
-- the Dittisham waterfront;
-- the Ferry Boat Inn;
-- the Anchorstone Café;
-- Greenway House.
-
-Each is to be built in code from:
-
-- its OpenStreetMap footprint (already in the geodata for most of them);
-- reference photographs from Wikimedia Commons and Geograph (both reachable from here, with their licences
-  recorded).
-
-Each model is labelled with its provenance and with what it is not. "Recognisable massing from the footprint and
-photographs" is the honest claim. None is called geographically accurate unless someone who knows the place checks
-it.
-
-**Known data issue:** the "Anchorstone Café" footprint sits in Dartmouth at (−270, 736). The café is at Dittisham, so
-the footprint is misplaced or mislabelled, and needs checking before the model is built.
-
-### Tranche 6: living scenery (needs the scenery freeze lifted)
+### Tranche 6: living scenery (the freeze lifted 30 Dec 2026)
 
 - **Exists:** the Dartmouth Steam Railway (`railway.ts`), the ferries and motor boats (`traffic.ts`), people and moving
   flags.
@@ -748,19 +805,24 @@ packaged for desktop:
 WebGPURenderer) later, for compute-shader FFT waves and GPU-driven culling, once it is in every browser the owner
 targets.
 
-## 7. What needs the owner
+## 8. What needs the owner
 
-1. **The scenery freeze (#29):** the brief implies lifting it for the landmarks and living scenery (tranches 5 and 6).
-   This document does not lift it. The owner's word is needed.
-2. **Reference photographs:** for any landmark where Commons and Geograph lack good views (likely Sandquay, the
-   Anchorstone Café, and the marinas from the water). Photos the owner takes are best: no licence question.
-3. **The Anchorstone Café footprint:** where it is, and whether the OSM entry is mislabelled.
+1. **The scenery freeze (#29):** lifted by the owner on 30 Dec 2026 for the landmarks and living scenery (tranches 5
+   and 6).
+2. **Reference photographs:** where Geograph had few views (the Anchorstone Café: one; Kingswear Castle: one) or
+   none used this time (Sandquay and Noss from the water, which rest on the owner's photographs of 5 Nov 2026).
+   Photos the owner takes are best: no licence question.
+3. **The Anchorstone Café:** OSM's outline named for it is in Dartmouth by the North Embankment (−275, 733), and there
+   is none at Dittisham. The café is drawn at Dittisham from its photograph (§5.2). Is the Dartmouth outline another
+   café of the same name, or mislabelled? Someone who knows the town could say.
 4. **The desktop edition:** Electron or Tauri, or none for now.
 5. **A real-GPU check:** someone runs the device check (Settings → Device check) on a gaming PC, a laptop with
    integrated graphics, and a phone, on each preset. Every figure here is from a software renderer.
 6. **CC0 texture libraries** (Poly Haven, ambientCG): blocked from this container. If photographic textures are
    wanted for rock, sand and stone, the environment's network allowlist needs them, and each texture's licence is
    recorded in `docs/SOURCES.md`.
+7. **A check of the landmarks** by someone who knows the place (docs/LANDMARKS.md): the only way any of them could be
+   called accurate.
 
 Estimates are marked E in the code and here. Nothing here is checked against the real place by someone who knows it,
 and no claim of accuracy is made.
