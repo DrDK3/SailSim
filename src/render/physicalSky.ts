@@ -8,6 +8,7 @@ import {
   elevationOfV,
   horizonAngle,
   mieExtinction,
+  vOfElevation,
 } from './atmosphere';
 
 /**
@@ -127,6 +128,9 @@ export class PhysicalSky {
   private want = { el: 38 * (Math.PI / 180), height: 0, mie: mieExtinction(40000) };
   /** The sky's light on a level surface (per unit of the sun's illuminance), from the drawn table. */
   readonly irradiance = new Float64Array(3);
+  /** The drawn table (linear, per unit of the sun's illuminance), for `radiance`. */
+  private readonly drawnTable = new Float32Array(SV_W * SV_H * 3);
+  private drawnHorizon = 0;
   private readonly scratch = new Float64Array(3);
   private generation = 0;
 
@@ -166,6 +170,25 @@ export class PhysicalSky {
     this.mesh.name = 'sky';
     this.tables = new AtmosphereTables(this.want.mie);
     this.rebuild(true);
+  }
+
+  /**
+   * The sky's brightness as the dome draws it, without the sun's disc or the night (render units): `az` from the sun's
+   * bearing (0 … π rad), `el` above the horizon (rad). Nearest texel of the drawn table. (What the town's window panes
+   * mirror: fabric/facade.ts through patina.ts setPatina.)
+   */
+  radiance(az: number, el: number, out: [number, number, number]): [number, number, number] {
+    const u = Math.sqrt(Math.min(Math.PI, Math.abs(az)) / Math.PI);
+    const v = vOfElevation(el, this.drawnHorizon);
+    const i = Math.min(SV_W - 1, Math.max(0, Math.floor(u * SV_W)));
+    const j = Math.min(SV_H - 1, Math.max(0, Math.floor(v * SV_H)));
+    const o = (j * SV_W + i) * 3;
+    const g = (this.material.uniforms.uGain!.value as number) * STORE;
+    const b = this.material.uniforms.uBalance!.value as THREE.Vector3;
+    out[0] = this.drawnTable[o]! * g * b.x;
+    out[1] = this.drawnTable[o + 1]! * g * b.y;
+    out[2] = this.drawnTable[o + 2]! * g * b.z;
+    return out;
   }
 
   /** Bumped each time a new table is drawn (the scene rebuilds its reflections from it). */
@@ -261,6 +284,8 @@ export class PhysicalSky {
     }
     this.texture.needsUpdate = true;
     this.material.uniforms.uHorizon!.value = horizonAngle(HEIGHTS[made.height]!);
+    this.drawnTable.set(src.subarray(0, this.drawnTable.length));
+    this.drawnHorizon = horizonAngle(HEIGHTS[made.height]!);
     this.drawn = made;
     skyIrradiance(src, horizonAngle(HEIGHTS[made.height]!), this.irradiance);
     this.generation++;

@@ -49,6 +49,13 @@ import { Kit, NOSS, WIN, battlements, buildExtra, cornice, corniceBalustrade, in
 import type { WakeMap } from './wakeMap';
 import type { SeaUniforms } from './boatWater';
 import { DetailCuller } from './detail';
+// SailSim: Gull Britannia's building fronts and roofs (docs/PORTED.md, step 2).
+import { FINISH, FLAG, facadeMaterial } from './fabric/facade';
+import { doorBaysOn, runsOf } from './fabric/bays';
+import { ROOF, SHED_CLASSES, flatFrame, flatKind, roofKind, type FlatFrame } from './fabric/roofs';
+import { Shops, shopCode } from './fabric/shops';
+import { hash01, lowStorey, rowsUnder } from './fabric/streetFit';
+import { TODAY_TRADE_WEIGHTS, todayFront } from './fabric/today';
 import { centreLod, TerrainStreamer } from './terrainStream';
 import { OcclusionCuller } from './occlusion';
 import { shrinkCanvasTextures } from './textureBudget';
@@ -61,6 +68,21 @@ import { shrinkCanvasTextures } from './textureBudget';
  */
 const CHUNK = 64;
 const FAR_LOD_M = 1400;
+/**
+ * SailSim: whether the Low preset draws the buildings with Gull Britannia's facade shader (in its shorter form, FAB_LOW)
+ * or with SailSim's earlier, plainer one (docs/GRAPHICS_ROADMAP.md §7.5 has the measurements).
+ */
+const FACADE_ON_LOW = true;
+
+/**
+ * SailSim: the storey (m) that gives a low wall (a bungalow, a store: under about 2.6 m from its floor to its eaves) its
+ * one row of windows, where its own storey gives none: Gull Britannia's shader draws a window's head 0.25 m under the
+ * eaves (fabric/streetFit.ts rowsUnder). None for a wall under 2 m. Drawing only.
+ */
+export function oneRow(height: number, storey: number): number | undefined {
+  if (height < 2 || rowsUnder(height, storey) >= 1) return undefined;
+  return (height * STOREY_M) / (0.85 * STOREY_M + 0.25 + 1e-3);
+}
 /**
  * Where the bed turns from the harbour's mud to the open coast's sand and shingle, and the water clears (northings,
  * m): from just seaward of the castles (Dartmouth Castle stands at n −637) to fully past the mouth. E, from the
@@ -656,7 +678,7 @@ export class DartScene {
    * and painted-render wall colours like those of the Dartmouth and Kingswear waterfronts.
    */
   private buildBuildings(f: DartFeatures): void {
-    const tiles = new Map<string, { pos: number[]; nor: number[]; col: number[]; wall: number[]; gnd: number[] }>();
+    const tiles = new Map<string, { pos: number[]; nor: number[]; col: number[]; wall: number[]; gnd: number[]; face: number[] }>();
     // Colours are sRGB (painted render, stone; slate and tile roofs), converted to linear for lighting.
     const lin = (hex: number) => {
       const c = new THREE.Color().setHex(hex, THREE.SRGBColorSpace);
@@ -668,10 +690,13 @@ export class DartScene {
     // Matched to the owner's photographs of both waterfronts (photo round): many white and cream fronts, and
     // strong painted colours among them (cornflower and navy blue, teal, sage green, pink, ochre, brick red,
     // grey); slate roofs mid to dark grey (sky light turns a darker or bluer slate navy), a few clay tile.
-    const wallPalette = [
+    const wallHexes = [
       0xf1efe7, 0xe9e4d6, 0xf3f0ea, 0xe4dcc8, 0xddc394, 0xd9a5a8, 0x7f9fc4, 0x46607e, 0x7fb1b0, 0x9fbf9f,
       0xe2c46a, 0xb2584a, 0x9aa2a8, 0xe8e3d8, 0xc7b79b, 0xf0ece0,
-    ].map((h) => lin(h).map((c) => c * 0.74));
+    ];
+    const wallPalette = wallHexes.map((h) => lin(h).map((c) => c * 0.74));
+    // SailSim: the shops' trades, dealt so that no two neighbours are alike (fabric/shops.ts, today's weights).
+    const shops = new Shops();
     const roofPalette = [0x4a4743, 0x55514c, 0x403f3d, 0x5d5852, 0x8a4c38, 0x4f4a45].map(lin);
     const v = new THREE.Vector3();
     const w = new THREE.Vector3();
@@ -694,7 +719,7 @@ export class DartScene {
       const cn = ring.reduce((a, p) => a + p[1], 0) / ring.length;
       const key = `${Math.floor(cx / 800)},${Math.floor(cn / 800)}`;
       let t = tiles.get(key);
-      if (!t) tiles.set(key, (t = { pos: [], nor: [], col: [], wall: [], gnd: [] }));
+      if (!t) tiles.set(key, (t = { pos: [], nor: [], col: [], wall: [], gnd: [], face: [] }));
       const T = t;
       // Landmarks as themselves (src/render/landmarks.ts); churches and chapels in stone with tall windows; the
       // marina buildings at Noss; shopfronts on the named buildings of the town streets.
@@ -773,32 +798,135 @@ export class DartScene {
       const shape = b.s ?? (!landmark && pts.length <= 8 && Math.abs(area) / 2 <= 400 && b.t - b.b >= 3.5 && b.c !== 'garage' ? 'h' : 'f');
       const eaves = b.s ? (b.e ?? b.t) : b.t;
       const wallH = eaves - b.b;
-      // Storeys from the data's floor count when there is one: the window grid is scaled to them.
-      const storeyScale = b.f ? STOREY_M / Math.max(2.4, wallH / b.f) : 1;
 
-      const emitWall = (p0: [number, number], p1: [number, number], top0: number, top1: number, windows: boolean) => {
+      // SailSim: what Gull Britannia's facade shader is told of the building (fabric/facade.ts, docs/PORTED.md): each
+      // wall's distance along its run and the run's length (whole bays are fitted to the run, fabric/bays.ts), the
+      // ground along it, its doors, its finish and dressings, and a shop's trade.
+      const garage = b.c === 'garage';
+      const storeys = Math.max(1, Math.round(wallH / STOREY_M));
+      const wallHex = wallHexes[(idx * 7919) % wallHexes.length]!;
+      const front = look ? undefined : todayFront(idx, wallHex, { storeys, shop, garage, slateHung });
+      // A landmark keeps its own colour: stone for a church or chapel (with no painted board at its eaves), brick for
+      // the College's brick and stone, painted render for the rest.
+      const lookFinish = church || chapel ? FINISH.rubble : look?.win === WIN.brickAndStone ? FINISH.brick : FINISH.paint;
+      const lookFlags = church || chapel ? FLAG.noBoard : 0;
+      const runs = runsOf(pts as [number, number][], (i, j) => party(i) === party(j));
+      // Which walls face a street: a road's surface 2.5 m out from the wall's middle.
+      const streetEdge = pts.map((p0, i) => {
+        if (party(i) || !this.roadNet) return false;
+        const p1 = pts[(i + 1) % pts.length]!;
+        const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+        if (L < 2) return false;
+        const e = (p0[0] + p1[0]) / 2 + ((p1[1] - p0[1]) / L) * 2.5;
+        const n = (p0[1] + p1[1]) / 2 - ((p1[0] - p0[0]) / L) * 2.5;
+        return this.roadNet.surfaceAt(e, n) !== undefined;
+      });
+      const anyStreet = streetEdge.some(Boolean);
+      // The main front: the longest street wall, else the longest wall with windows. It always has a door.
+      let mainEdge = -1;
+      for (let i = 0, best = 0; i < pts.length; i++) {
+        if (party(i) || (anyStreet && !streetEdge[i])) continue;
+        if (runs.len[i]! > best) [best, mainEdge] = [runs.len[i]!, i];
+      }
+      // A shop's front is its street walls (or its main front): the fascia, the goods and its one door; its other walls
+      // are a house's.
+      const shopEdges = shop ? pts.flatMap((p0, i) => ((anyStreet ? streetEdge[i] : i === mainEdge) ? [{ a: p0, b: pts[(i + 1) % pts.length]! }] : [])) : [];
+      const shopOf = shopEdges.length ? shops.take(idx, shopEdges, { weights: TODAY_TRADE_WEIGHTS }) : undefined;
+      const tradeCode = shopOf ? shopCode(shopOf.trade, shopOf.look) : 0;
+      const seedFrac = winFlag % 1;
+      const roofSeed = (idx * 37) % 97;
+      // The ground before a wall, 0.8 m out from it: the pavement where a road's surface is, else the ground.
+      const groundBefore = (q: readonly [number, number], outE: number, outN: number) => {
+        const e = q[0] + outE * 0.8;
+        const n = q[1] + outN * 0.8;
+        return this.roadNet?.surfaceAt(e, n) ?? this.groundAt(e, n);
+      };
+      // The ground floor's level (Gull Britannia's datum): the highest ground along the main front, so its whole row of
+      // windows stands clear of the ground (the shader draws a sill 0.4 m over it), but no more than 0.6 m over the
+      // lowest, where the door still stands (bays.ts doorBaysOn); within half a metre under the base and a storey under
+      // the eaves.
+      let datum = b.b;
+      if (mainEdge >= 0) {
+        const q0 = pts[mainEdge]!;
+        const q1 = pts[(mainEdge + 1) % pts.length]!;
+        const L = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]) || 1;
+        const [oE, oN] = [(q1[1] - q0[1]) / L, -(q1[0] - q0[0]) / L];
+        const mid: [number, number] = [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2];
+        const along = [groundBefore(q0, oE, oN), groundBefore(mid, oE, oN), groundBefore(q1, oE, oN)];
+        datum = Math.min(Math.max(...along), Math.min(...along) + 0.6);
+        datum = Math.max(b.b - 0.5, Math.min(datum, eaves - 2.4));
+        if (!Number.isFinite(datum)) datum = b.b;
+      }
+      // Storeys fitted to the wall: as many rows of windows as the data counts floors, or a second row where a storey a
+      // little lower would hold one (fabric/streetFit.ts lowStorey); in the shader's storeys of STOREY_M.
+      const ownStorey = b.f ? Math.max(2.4, (eaves - datum) / b.f) : STOREY_M;
+      const wallScale = STOREY_M / (lowStorey(eaves - datum, ownStorey, b.f) ?? oneRow(eaves - datum, ownStorey) ?? ownStorey);
+
+      const emitWall = (p0: [number, number], p1: [number, number], top0: number, top1: number, windows: boolean, edge = -1) => {
         const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
         if (len < 1e-6) return;
         if (cover.wallHidden(idx, p0, p1, Math.max(top0, top1))) return;
         const nx = (p1[1] - p0[1]) / len;
         const nz = (p1[0] - p0[0]) / len;
-        const u0 = len < WINDOW_BAY_M ? (WINDOW_BAY_M - len) / 2 : -(len % WINDOW_BAY_M) / 2;
-        const flag = windows ? winFlag : 0;
-        // The ground along the wall (above the base): no window is drawn that would start below it.
-        const g0 = Math.max(0, this.groundAt(p0[0], p0[1]) - b.b) * storeyScale;
-        const g1 = Math.max(0, this.groundAt(p1[0], p1[1]) - b.b) * storeyScale;
+        const runStart = edge >= 0 ? runs.start[edge]! + Math.hypot(p0[0] - pts[edge]![0], p0[1] - pts[edge]![1]) : 0;
+        const runLen = edge >= 0 ? runs.len[edge]! : len;
+        const street = edge >= 0 && streetEdge[edge]!;
+        // A gable end (a wall rising to the ridge) not on a street, or a blank wall, takes the side walls' finish.
+        const gableEnd = Math.max(top0, top1) > eaves + 0.05;
+        const gable = !windows || (gableEnd && !street);
+        let colour = wall;
+        let finish: number = lookFinish;
+        let flags = lookFlags | (street ? FLAG.street : 0);
+        let style = windows ? winFlag : 0;
+        if (front) {
+          const side = gable || (anyStreet && !street && hash01(idx, 50 + Math.max(edge, 0)) < 0.35);
+          finish = side ? front.side.finish : front.finish;
+          colour = side && front.side.wall ? front.side.wall : wall;
+          flags = front.flags & ~(side ? FLAG.quoins | FLAG.strings | FLAG.rustic : 0);
+          if (street) flags |= FLAG.street;
+          if (style >= WIN.slateHung && style < WIN.slateHung + 1) style = WIN.sash + seedFrac;
+        }
+        if (gable) flags |= FLAG.gable;
+        const shopWall = !!shopOf && windows && shopEdges.some((x) => x.a === pts[edge]);
+        if (shop && windows) style = (shopWall ? WIN.shopfront : WIN.sash) + seedFrac;
+        // The ground before the wall, relative to the datum in storeys, and its slope (storeys per m along the wall).
+        const ga = groundBefore(p0, nx, -nz);
+        const gb = groundBefore(p1, nx, -nz);
+        // SailSim: the ground is a 4 m grid, and reads a few tenths of a metre high or low along a wall; ground up to
+        // 0.6 m over the floor is taken as level with it, so a ground floor's row of windows is not lost to it (E).
+        const level = (g: number) => (g > 0 && g < 0.6 ? 0 : g);
+        const g0 = level(ga - datum) * wallScale;
+        const g1 = level(gb - datum) * wallScale;
+        const slope = (g1 - g0) / len;
+        // Front doors where the ground lets one stand (bays.ts doorBaysOn): about every other bay on a street, one in
+        // seven elsewhere, always one on the main front; a shop's front has its one door. A bit per bay of the run.
+        let doors = 0;
+        if (windows && edge >= 0 && !garage) {
+          // SailSim: a door stands where the ground before it is within a step of the ground floor (the datum above).
+          const ok = doorBaysOn([[0, ga], [1, gb]], runStart, len, runLen, datum, eaves, -0.05);
+          let chosen = ok.filter((k) => hash01(idx * 131 + edge, k) < (street ? 0.45 : 0.14));
+          if (!chosen.length && edge === mainEdge && ok.length) chosen = [ok[Math.floor(hash01(idx, edge) * ok.length)]!];
+          if (shopWall) chosen = ok.length ? [ok[ok.length >> 1]!] : [];
+          for (const k of chosen) if (k < 23) doors += 2 ** k;
+        }
+        const zTop = Math.max(0.5, eaves - datum) * wallScale;
         const quad: [number, number, number, number, number, number][] = [
-          [p0[0], b.b, -p0[1], u0, 0, g0], [p1[0], b.b, -p1[1], u0 + len, 0, g1], [p1[0], top1, -p1[1], u0 + len, top1 - b.b, g1],
-          [p0[0], b.b, -p0[1], u0, 0, g0], [p1[0], top1, -p1[1], u0 + len, top1 - b.b, g1], [p0[0], top0, -p0[1], u0, top0 - b.b, g0],
+          [p0[0], b.b, -p0[1], runStart, b.b - datum, g0], [p1[0], b.b, -p1[1], runStart + len, b.b - datum, g1], [p1[0], top1, -p1[1], runStart + len, top1 - datum, g1],
+          [p0[0], b.b, -p0[1], runStart, b.b - datum, g0], [p1[0], top1, -p1[1], runStart + len, top1 - datum, g1], [p0[0], top0, -p0[1], runStart, top0 - datum, g0],
         ];
         for (const [x, y, z, u, h, g] of quad) {
           T.pos.push(x, y, z);
           T.nor.push(nx, 0, nz);
-          T.col.push(...wall);
-          T.wall.push(u, h * storeyScale, wallH * storeyScale, flag);
-          T.gnd.push(g);
+          T.col.push(...colour);
+          T.wall.push(u, h * wallScale, zTop, style);
+          T.gnd.push(g, slope, doors);
+          T.face.push(finish, flags, runLen, shopWall ? tradeCode : 0);
         }
       };
+      // SailSim: what each roof is covered with (fabric/roofs.ts): red tile where its colour is, sheets on some sheds,
+      // old or new slate on the rest; an ordinary flat roof in its own frame.
+      const covering = roofKind(idx, { tile: roof[0]! > 1.5 * roof[2]!, flat: false, shed: !look && SHED_CLASSES.has(b.c ?? ''), oldTown: false, listed: landmark });
+      let flatOn: FlatFrame | undefined;
       const tri = (a: number[], b2: number[], c: number[], colour = roof) => {
         // Flat-shaded triangle, wound to face up (roofs) or out (vertical faces keep their winding).
         v.set(b2[0]! - a[0]!, b2[1]! - a[1]!, b2[2]! - a[2]!);
@@ -809,12 +937,23 @@ export class DartScene {
         const flip = nrm.y < -1e-6;
         const verts = flip ? [a, c, b2] : [a, b2, c];
         if (flip) nrm.negate();
+        // SailSim: a roof's triangle carries its ridge and eaves heights (its highest and lowest corners), its covering
+        // and the house's seed (fabric/roofs.ts); an ordinary flat roof, its place in its own frame and its covering.
+        const ridgeY = Math.max(a[1]!, b2[1]!, c[1]!);
+        const eavesY = Math.min(a[1]!, b2[1]!, c[1]!);
         for (const q of verts) {
           T.pos.push(q[0]!, q[1]!, q[2]!);
           T.nor.push(nrm.x, nrm.y, nrm.z);
           T.col.push(...colour);
+          if (flatOn) {
+            T.wall.push(flatOn.u(q[0]!, -q[2]!), flatOn.v(q[0]!, -q[2]!), 0, 0);
+            T.gnd.push(flatOn.long, flatOn.wide, 0);
+            T.face.push(ROOF.flat, flatOn.kind, roofSeed, 0);
+            continue;
+          }
           T.wall.push(0, 0, 0, 0);
-          T.gnd.push(0);
+          T.gnd.push(ridgeY, eavesY, ridgeY - eavesY > 0.3 ? 1 : 0);
+          T.face.push(covering, 0, roofSeed, 0);
         }
       };
       const flatTop = (poly: [number, number][], height: (p: [number, number]) => number) => {
@@ -847,7 +986,8 @@ export class DartScene {
             T.nor.push(0, 0.2, 0);
             T.col.push(...wall);
             T.wall.push(0, 0, 0, 0);
-            T.gnd.push(0);
+            T.gnd.push(0, 0, 0);
+            T.face.push(0, 0, 0, 0);
           }
         }
         tri([c[0]![0], top, -c[0]![1]], [c[1]![0], top, -c[1]![1]], [c[2]![0], top, -c[2]![1]], lin(0x3a3633));
@@ -867,7 +1007,7 @@ export class DartScene {
         const outer = simplifyRing(pts);
         let inner: [number, number][] | undefined;
         for (const d of [6, 4, 2.5]) if ((inner = insetRingAdaptive(outer, d))) break;
-        for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, eavesP, eavesP, !party(i));
+        for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, eavesP, eavesP, !party(i), i);
         if (look.parapet === 'cornice-balustrade') corniceBalustrade(kit, pts as [number, number][], eavesP, 0xe6e0d0);
         if (look.parapet === 'cornice') cornice(kit, pts as [number, number][], eavesP, look.walls);
         if (inner) {
@@ -914,7 +1054,7 @@ export class DartScene {
           for (let i = 0; i < aug.length; i++) {
             const a = aug[i]!;
             const c = aug[(i + 1) % aug.length]!;
-            emitWall(a.p, c.p, h(a.p), h(c.p), !party(a.edge));
+            emitWall(a.p, c.p, h(a.p), h(c.p), !party(a.edge), a.edge);
           }
           for (const side of [-1, 1]) {
             const poly = aug.filter((x) => x.ridge || Math.sign(vOf(x.p) - vMid) === side).map((x) => x.p);
@@ -950,7 +1090,7 @@ export class DartScene {
           const at: [number, number] = span > 1.5 ? [r0[0] + along[0] * 0.8, r0[1] + along[1] * 0.8] : r0;
           chimney(at, along, top + rise - 0.8, top + rise + 1.0);
         }
-        for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, top, top, !party(i));
+        for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, top, top, !party(i), i);
         for (let i = 0; i < pts.length; i++) {
           const p0 = pts[i]!;
           const p1 = pts[(i + 1) % pts.length]!;
@@ -965,8 +1105,12 @@ export class DartScene {
         }
         return;
       }
-      for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, b.t, b.t, !party(i));
+      for (let i = 0; i < pts.length; i++) emitWall(pts[i]!, pts[(i + 1) % pts.length]!, b.t, b.t, !party(i), i);
+      // SailSim: an ordinary building's flat roof in felt, lead, asphalt or chippings (fabric/roofs.ts); a landmark's in
+      // its own colour.
+      if (!landmark) flatOn = flatFrame(pts, flatKind(idx, SHED_CLASSES.has(b.c ?? ''), Math.abs(area) / 2), idx);
       flatTop(pts, () => b.t);
+      flatOn = undefined;
     };
     f.buildings.forEach((bData, idx) => {
       const spec = bData.r.length >= 3 ? landmarkFor(bData.r) : undefined;
@@ -978,14 +1122,16 @@ export class DartScene {
       }
       drawOne(bData, idx, spec);
     });
-    const mat = buildingMaterial(this.buildingUniforms);
+    // SailSim: Gull Britannia's facade and roof shader (fabric/facade.ts), with SailSim's night (dart.ts nightHours).
+    const mat = this.input.detail === 'low' && !FACADE_ON_LOW ? buildingMaterial(this.buildingUniforms) : facadeMaterial({ ...this.buildingUniforms, uClock: FOLIAGE.uFoliageTime }, this.input.detail === 'low');
     for (const t of tiles.values()) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(t.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(t.nor, 3));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(t.col, 3));
       geo.setAttribute('aWall', new THREE.Float32BufferAttribute(t.wall, 4));
-      geo.setAttribute('aGround', new THREE.Float32BufferAttribute(t.gnd, 1));
+      geo.setAttribute('aGround', new THREE.Float32BufferAttribute(t.gnd, 3));
+      geo.setAttribute('aFace', new THREE.Float32BufferAttribute(t.face, 4));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = mesh.receiveShadow = true;

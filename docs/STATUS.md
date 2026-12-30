@@ -72,6 +72,15 @@ The owner set the same owner's game Gull Britannia (drdk3.github.io/gull-britann
 It started from SailSim's scenery and has gone further with building fronts, roofs, ground, trees and wildlife. The
 gap and the plan to bring that work back, in the present day, are in [GRAPHICS_ROADMAP.md](GRAPHICS_ROADMAP.md) §7.
 
+Brought back so far (each file and change listed in [PORTED.md](PORTED.md)):
+
+- **Step 1, the finish** (§7.4): the softer tone curve, the wet line at the water's edge, matt surfaces, shade and
+  paint. The haze by distance is still to come.
+- **Step 2, building fronts and roofs** (§7.5): sash windows with frames and sills, doors, shopfronts with today's
+  trades and their displays, render, stucco, stone and slate-hanging, and slate, tile and sheet roofs with their
+  weathering, on every preset. High's town view is about a tenth slower on a software renderer; Low is unchanged. The
+  town reads greyer than before: how weathered it should look is the owner's call (roadmap §10, item 10).
+
 ## Open decisions (the owner's)
 
 - **A name and a domain** (#40): five names proposed in [NEXT_ROUND_REPORT.md](NEXT_ROUND_REPORT.md) §E.3; none

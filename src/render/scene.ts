@@ -22,6 +22,7 @@ import { WakeMap } from './wakeMap';
 import { StreamMap, STREAM_METRES } from './streamMap';
 import { WakeTrail, HullFoam, BowSpray, Spindrift } from './boatWater';
 import { SUN_THROUGH, VIEWPORT, WET, prepareWetness, wetnessAfter } from './materialFx';
+import { setPatina } from './patina';
 import { DEFAULT_CAMERA_MOTION, loadGraphics, pixelRatioFor, saveGraphics, type GraphicsSettings } from './graphics';
 import { ForceArrows } from './arrows';
 import { TeachingOverlay } from './teaching';
@@ -319,6 +320,10 @@ export class SceneView {
   private readonly strikes: Strike[] = [];
   /** The hemisphere light as the weather sets it (a flash adds to it for a moment). */
   private readonly hemiBase = { intensity: 0.6, color: new THREE.Color(0xcfe3f5) };
+  /** SailSim: the cloud cover and low cloud the panes' sky was last set for. */
+  private paneCloud: [number, number] = [0, 0];
+  /** SailSim: the sky the window panes mirror (patina.ts PaneSky), filled by setPaneSky. */
+  private readonly paneSky = { sun: 0, sunCol: [1, 1, 1] as [number, number, number], zen: [0, 0, 0] as [number, number, number], away: [0, 0, 0] as [number, number, number], toward: [0, 0, 0] as [number, number, number], glow: [0, 0, 0] as [number, number, number], lid: 0, skyE: [0, 0, 0] as [number, number, number], ground: [0, 0, 0] as [number, number, number], cloudLit: [0, 0, 0] as [number, number, number] };
   /** The rain's wetness on the surfaces (materialFx.ts), as of run time wetAt; and the run time of the last frame. */
   private wetness = 0;
   private wetAt = NaN;
@@ -745,6 +750,8 @@ export class SceneView {
     const cloudLight = Math.min(1, Math.sqrt(0.8 * luminance(Tc) / SUN_T_NOON + 0.2 * skyLight) * (1 + (adapt - 1) * dusk)) * (1 - 0.55 * storm);
     this.clouds.set(cloud, lowCloud, Math.max(cloudLight, 0.04 * day), this.sunDir, fog.color, Math.min(1, Math.max(0, (6000 - visibilityM) / 5000)), cloudColour, cloudWarm);
     this.cloudCover = cloud;
+    this.paneCloud = [cloud, lowCloud];
+    this.setPaneSky(cloud, lowCloud, irr, fog.color);
     this.volumetric?.set({
       cover: cloud,
       low: lowCloud,
@@ -762,6 +769,43 @@ export class SceneView {
       this.rebuildEnvironment();
       this.envFor = { el: w.sunElevationDeg, cloud };
     }
+  }
+
+  /**
+   * SailSim: the sky as the town's window panes mirror it, and how wet the town stands (Gull Britannia's patina.ts, read
+   * by the facade shader, fabric/facade.ts). Taken from the drawn sky (physicalSky.ts), so a pane shows the sky's own
+   * colours at sunrise and sunset; under a closed low cloud, the fog's grey.
+   */
+  private setPaneSky(cloud: number, lowCloud: number, irr: Float64Array, fogColour: THREE.Color): void {
+    const P = this.paneSky;
+    const sky = this.skyMesh;
+    const el = Math.asin(Math.max(-1, Math.min(1, this.sunDir.y)));
+    sky.radiance(0, Math.PI / 2, P.zen);
+    sky.radiance(Math.PI, 0.03, P.away);
+    sky.radiance(0, 0.03, P.toward);
+    const low: [number, number, number] = [0, 0, 0];
+    sky.radiance(0.05, Math.max(0.01, Math.min(0.2, el)), low);
+    for (let k = 0; k < 3; k++) P.glow[k] = Math.max(0, low[k]! - P.toward[k]!);
+    // A closed low cloud is a lid: the panes show its grey all over (E: from cloud over 0.8, as Gull Britannia).
+    const lid = cloud > 0.8 ? Math.min(1, Math.max(0, (lowCloud - 0.4) / 0.4)) : 0;
+    const grey = [fogColour.r, fogColour.g, fogColour.b];
+    const sunCol = [SUN_COLOUR.r, SUN_COLOUR.g, SUN_COLOUR.b] as const;
+    const sun = this.sunIntensity;
+    for (let k = 0; k < 3; k++) {
+      const overcast = Math.max(cloud * 0.6, lid);
+      P.zen[k] = P.zen[k]! + (grey[k]! * 1.1 - P.zen[k]!) * overcast;
+      P.away[k] = P.away[k]! + (grey[k]! * 1.2 - P.away[k]!) * overcast;
+      P.toward[k] = P.toward[k]! + (grey[k]! * 1.3 - P.toward[k]!) * overcast;
+      P.glow[k] = P.glow[k]! * (1 - 0.92 * lid);
+      P.sunCol[k] = sunCol[k]!;
+      P.skyE[k] = irr[k]! * SKY_E;
+      // The ground as the panes see it below the horizon: what the sun and sky light, thrown back (E: albedo 0.15).
+      P.ground[k] = (0.15 * (sun * Math.max(0, this.sunDir.y) * sunCol[k]! + P.skyE[k]!)) / Math.PI;
+      P.cloudLit[k] = (sun * sunCol[k]! * 0.82) / Math.PI + 0.35 * (P.away[k]! + P.zen[k]!);
+    }
+    P.sun = sun;
+    P.lid = lid;
+    setPatina(P, cloud, this.sunDir, Math.min(1, this.wetness));
   }
 
   /**
@@ -1305,7 +1349,11 @@ export class SceneView {
     // The sky: a few rows of a new table a frame (the sun has moved, the camera has climbed); the reflections follow.
     this.skyInput.cameraHeightM = this.camera.position.y;
     this.skyMesh.set(this.skyInput);
-    if (this.skyMesh.update()) this.rebuildEnvironment();
+    if (this.skyMesh.update()) {
+      this.rebuildEnvironment();
+      // SailSim: the panes mirror the new sky too.
+      this.setPaneSky(this.paneCloud[0], this.paneCloud[1], this.skyMesh.irradiance, (this.scene.fog as THREE.FogExp2).color);
+    }
     if (this.dart && env?.dart) {
       // The waves' run-up near the camera (the water's swash, src/render/water.ts): the beach stays wet to its top.
       const runUp = env.waves?.field ? 0.4 * this.water.seaAt(this.camera.position.x, this.camera.position.z).hs : 0;

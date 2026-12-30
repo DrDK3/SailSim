@@ -852,9 +852,10 @@ SailSim's: the files copied into the same paths, each change for SailSim marked,
 
 In order, the cheapest gain for the whole picture first:
 
-1. **The finish:** the softer tone curve and the haze by distance. No new pass; every lit material.
+1. **The finish:** the softer tone curve and the haze by distance. No new pass; every lit material. Done but for
+   the haze (§7.4).
 2. **Building fronts and roofs:** the facade and roof shaders, the bays fitted to each front, stacks and pots, with
-   today's palette and shop trades.
+   today's palette and shop trades. Done (§7.5).
 3. **Stone and wear:** the shared patina and the shader-made relief.
 4. **The ground:** the painted ground mask and the photographed surfaces (CC0, each licence recorded).
 5. **Trees and green:** the instanced tree kinds, leaf cards, hedges and lawns.
@@ -896,6 +897,88 @@ in the evening):
 
 The finish adds no pass, draw call or texture. Its shader cost is a few instructions in every lit material (E: not
 timed apart from the rest).
+
+### 7.5 Step 2: building fronts and roofs (done)
+
+Gull Britannia's facade and roof shader (`src/render/fabric/facade.ts`, with `roofs.ts`, `bays.ts`, `shops.ts`,
+`shopWindow.ts`, `goods.ts` and the files they need) now draws SailSim's ordinary buildings on every preset. Each
+copied file and each change for SailSim is in `docs/PORTED.md`. The landmarks with models of their own (§5) keep them;
+a landmark drawn from its outline takes the shader, with its own colour and covering.
+
+What it draws, all in the shader (the only image is the shop windows' displays):
+
+- **Fronts** in painted render, stucco with quoins and string courses, roughcast, bare stone and slate-hung upper
+  floors. Paint weathers by the front's age, less than in 1967 (`TODAY_COAT`, E). Side walls take the front's render on
+  most buildings, bare stone on one in ten and slate on one in twenty (E).
+- **Windows** in bays fitted to each run of wall: sashes with frames, sills and glazing bars, set back in the wall,
+  each pane mirroring a slightly different piece of the sky. A gable gets only small windows.
+- **Doors** where the ground lets one stand: about every other bay on a street, always one on the main front.
+- **Shops** on the street fronts of buildings the map tags as shops: a fascia with the trade's name, and displays
+  behind the glass (Gull Britannia's own renderings). The trades are today's, not 1967's (`src/render/fabric/today.ts`,
+  E).
+- **Roofs:** slate in courses, old slate, tile, asbestos and iron sheets on sheds, and flat roofs in felt, lead,
+  asphalt and chippings, with moss and lichen by age and aspect. Today's roofs carry about a third of 1967's weathering
+  (`TODAY_ROOF_AGE`, E).
+- **At night,** each house has its own share of rooms lit (fewer late at night) and the shops stay lit until they
+  shut, as in tranche 3. Rooms are lit amber, cool white or by a television, and some have their curtains drawn. One
+  room in four is dim, and house lamps are brightened to SailSim's night exposure (`HOUSE_LAMP_GAIN`, E).
+
+What SailSim had to add for it (`src/render/dart.ts buildBuildings`):
+
+- **The ground floor's level.** The shader draws a row of windows only where the sill is 0.4 m over the ground. At
+  first, walls on sloping ground lost their windows, because the map's base for a building is the lowest ground under
+  it. The ground floor is now set from the ground in front of the main front (the road's surface where there is one):
+  the highest point along it, but no more than 0.6 m over the lowest, so the door still stands.
+- **Storeys fitted to the wall.** A wall gets as many rows of windows as the map counts floors, with storeys a little
+  lower where that holds them (Gull Britannia's `lowStorey`). A low wall of 2 to 2.6 m gets its one row.
+- **The ground grid's error.** SailSim's ground is a 4 m grid and reads a few tenths of a metre high or low along a
+  wall, so ground up to 0.6 m over the ground floor is taken as level with it.
+
+Counted over every wall in the town (High), the shader draws 64,289 windows. Of the 28,230 pieces of wall that may
+carry windows, 11,185 have none: most are the halves of a gable end split at the ridge, or walls under 2 m. The first
+version had 49,772 windows and 14,357 empty pieces.
+
+Measured on two views (High, software renderer), the tranche 6 build against this one. The tranche 6 build is from
+before step 1 as well, so these are steps 1 and 2 together:
+
+| Measure | Before → after |
+| --- | --- |
+| Over the town, low: mean brightness (of 255) | 76 → 78 |
+| Over the town, low: mean saturation (of 255) | 70 → 60 |
+| The town from the embankment at night: mean brightness | 9.4 → 12.2 |
+| The same: light of the lit windows (pixels over 40 of 255, by how far over) | 60% of before |
+
+- **Greyer.** Over the town, saturation falls by a seventh: weathered render, bare stone sides and slate in place of
+  the old plain colours. The cuts to stone sides and roof weathering above brought it back from greyer still. Gull
+  Britannia's own pictures are brighter than this; how weathered today's town should look is for the owner (§10, item 10).
+- **Fewer lit windows at night,** but each one a room: frames, glazing bars and curtains take some of the glass, and
+  gable ends have few windows.
+
+Cost, the same five views as §6.4 (frame time in ms, software renderer; High measured twice):
+
+| View | Low before | Low after | High before | High after |
+| --- | --- | --- | --- | --- |
+| chase-sea | 391 | 402 | 758, 768 | 858, 749 |
+| wake-stern | 414 | 397 | 879, 859 | 862, 803 |
+| chase-river | 583 | 592 | 1650, 1634 | 1654, 1562 |
+| drone-harbour | 662 | 657 | 1722, 1892 | 2194, 1762 |
+| bay-harbour | 381 | 385 | 754, 748 | 834, 759 |
+
+- **Draw calls, triangles and programs** are unchanged. There are three more textures: the trades' boards, the
+  displays and a noise tile.
+- **Low** is unchanged within the spread. Low uses the shader's shorter form, without quoins, string courses,
+  rustication, chimney breasts, six-pane glazing bars, soot or door panels. Low keeps it (`FACADE_ON_LOW` in
+  `dart.ts`), and the earlier material stays in the code as a fallback.
+- **High:** the view over the harbour, mostly town, is about a tenth slower on average over the two runs (1,978
+  against 1,807 ms), and one run was over the spread. The other views are within it. A real GPU has not been measured.
+- **Download:** the main script is 169 kB larger (59 kB compressed). The shop windows' displays are an image of
+  2.9 MB on Medium and up and 1 MB on Low, fetched when the first shop is drawn.
+
+Left for later:
+
+- The real pipes, hoods and lamps near the camera (`nearThings.ts`): the shader paints them at every distance.
+- Wall plans and side-wall openings (`wallPlan.ts`, `sideWalls.ts`): Gull Britannia draws these from its 1967 survey.
+- The landmarks' own models keep their earlier materials.
 
 ## 8. Technique choices
 
@@ -1004,6 +1087,9 @@ targets.
 9. **The Gull Britannia page itself** (drdk3.github.io) is not on this container's network allowlist, so the game was
    judged from its repository and screenshots, not played. Allowing the host would let the pictures be matched view
    for view.
+10. **How weathered today's town should look (§7.5):** the fronts and roofs now weather as Gull Britannia's do, scaled
+    down for today (paint to about ten years old, roofs to about a third of 1967's moss and lichen). The town reads
+    greyer than before and than Gull Britannia's own pictures. Brighter and cleaner, or as now?
 
 Estimates are marked E in the code and here. Nothing here is checked against the real place by someone who knows it,
 and no claim of accuracy is made.
