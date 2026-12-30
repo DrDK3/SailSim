@@ -1132,6 +1132,11 @@ export function planingTrim(kind: VesselKind, speed: number, length: number): { 
 export class TrafficView {
   readonly group = new THREE.Group();
   private readonly entries = new Map<string, Entry>();
+
+  /** Each vessel's model, as drawn now (the hills may hide them: occlusion.ts). */
+  get roots(): Iterable<THREE.Object3D> {
+    return [...this.entries.values()].map((e) => e.root);
+  }
   private day = 1;
   /** The paddle steamer's coal smoke. */
   private readonly smoke = new Exhaust();
@@ -1334,6 +1339,9 @@ export class TrafficView {
   /** The drawn sea's height at a Three.js (x, z): the vessels float on it. Without it they bob on a flat sea. */
   waterHeight?: (x: number, z: number) => number;
 
+  /** Called with each vessel's model when it is built (its textures drawn smaller on Low: textureBudget.ts). */
+  onBuilt?: (root: THREE.Object3D) => void;
+
   /** The labels, for decluttering with the place labels. */
   labels(): THREE.Sprite[] {
     return [...this.entries.values()].flatMap((e) => (e.label ? [e.label] : []));
@@ -1353,6 +1361,7 @@ export class TrafficView {
       if (!e) {
         e = this.build(s);
         this.entries.set(s.id, e);
+        this.onBuilt?.(e.root);
       }
       e.seen = stamp;
       e.root.visible = true;

@@ -367,6 +367,11 @@ export class RailwayView {
     this.group.add(this.exhaust.group);
   }
 
+  /** What moves along the line (the trains and their smoke): not a fixed part of the scenery. */
+  get movers(): THREE.Object3D[] {
+    return [...(this.loco ? [this.loco] : []), ...this.coaches, this.exhaust.group];
+  }
+
   /** Platforms (raised to platform height above the nearest track) and, at Kingswear, the shed and canopy. */
   private buildStation(st: RailwayFeatures['stations'][number], ground: Ground): void {
     const r = this.railway;

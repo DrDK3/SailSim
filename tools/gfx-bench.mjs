@@ -1,5 +1,5 @@
 /**
- * Graphics benchmark and screenshots under fixed conditions (docs/GRAPHICS_REPORT.md §6). For each of eight
+ * Graphics benchmark and screenshots under fixed conditions (docs/GRAPHICS_REPORT.md §6). For each of nine
  * views it sails a fixed scenario (place, time, steady wind), points the camera, and times four frames, each
  * followed by a one-pixel read so the time includes the drawing, not only the submitting. It records draw calls,
  * triangles and three.js's geometry, texture and shader-program counts, and saves a screenshot of the view.
@@ -44,7 +44,8 @@ await page.evaluate(() => {
 });
 const hideUi = '.banner, .panel, .instruments, .controls, .toolbar, footer, .minimap, .dock, .status, .notice, .coach { visibility: hidden !important; }';
 // name, start location, UTC time, wind (kn), wind from (deg), seconds sailed, camera, free camera offset from the boat
-// in its own frame (x starboard, y up, z aft) and the height looked at.
+// in its own frame (x starboard, y up, z aft) and the height looked at; or, for 'at', the camera's place and the point
+// looked at in the world (three.js x = east, z = south; within 400 m of each other, the free camera's reach).
 const VIEWS = [
   ['chase-river', 'off-rdyc', '2026-07-15T10:00:00Z', 12, 225, 25, 'chase'],
   ['helm-river', 'off-rdyc', '2026-07-15T10:00:00Z', 12, 225, 25, 'helm'],
@@ -54,6 +55,8 @@ const VIEWS = [
   ['golden-river', 'off-rdyc', '2026-07-15T19:30:00Z', 8, 270, 25, 'chase'],
   ['backlit-sails', 'off-rdyc', '2026-07-15T18:30:00Z', 10, 270, 25, 'sunback'],
   ['drone-harbour', 'off-rdyc', '2026-07-15T10:00:00Z', 12, 225, 25, 'drone'],
+  // From the Start Bay practice area, 4 m up, towards the harbour mouth: the towns behind the hills (graphics tranche 4).
+  ['bay-harbour', 'start-bay-practice', '2026-07-15T10:00:00Z', 16, 225, 40, 'at', [1200, 4, 3500], [1134, 8, 3116]],
 ];
 const results = [];
 for (const [name, loc, time, tws, twd, secs, cam, off, lift] of VIEWS) {
@@ -82,6 +85,10 @@ for (const [name, loc, time, tws, twd, secs, cam, off, lift] of VIEWS) {
   await page.evaluate(([cam, off, lift]) => {
     const c = window.__squib.controller;
     const view = c.view;
+    if (cam === 'at') {
+      c.setCamera('chase');
+      return view.freeCamera(off, lift);
+    }
     if (cam !== 'free' && cam !== 'sunback') return c.setCamera(cam);
     c.setCamera('chase');
     c.frame(performance.now());
@@ -105,7 +112,8 @@ for (const [name, loc, time, tws, twd, secs, cam, off, lift] of VIEWS) {
     // painted layer shows meanwhile; finish it so the frames time the clouds, not the layer.
     const vc = c.view.volumetric;
     for (let k = 0; vc && !vc.ready && k < 1000; k++) vc.update(c.view.renderer, c.view.camera, 0, 0, 0, 1);
-    for (let i = 0; i < 6; i++) {
+    // Twelve frames: the occlusion's sweep after the camera's move takes up to nine on Low (graphics tranche 4).
+    for (let i = 0; i < 12; i++) {
       c.frame(performance.now());
       await new Promise((r) => setTimeout(r, 30));
     }

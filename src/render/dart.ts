@@ -43,6 +43,10 @@ import { MASK_MARGIN_M } from './water';
 import { Kit, NOSS, WIN, battlements, buildExtra, corniceBalustrade, insetRingAdaptive, landmarkFor, longAxisDeg, simplifyRing, type Look, notABuilding } from './landmarks';
 import type { WakeMap } from './wakeMap';
 import type { SeaUniforms } from './boatWater';
+import { DetailCuller } from './detail';
+import { centreLod, TerrainStreamer } from './terrainStream';
+import { OcclusionCuller } from './occlusion';
+import { shrinkCanvasTextures } from './textureBudget';
 
 /**
  * The River Dart scene, built from public/geo (see docs/GEODATA.md). Vertical frame: the water surface stays
@@ -185,6 +189,16 @@ export class DartScene {
   /** The same mask read back (signed distance to the tidal water, m, > 0 in it), where the browser could read it. */
   private readonly maskDistance?: (e: number, n: number) => number;
   private readonly woodland?: Woodland;
+  /** The small scenery in tiles, drawn and casting shadows by distance (detail.ts). */
+  private readonly detail = new DetailCuller();
+  private detailScale = 1;
+  private readonly cameraAt = new THREE.Vector3();
+  /** The ground's finest levels, built near the camera and freed far from it (terrainStream.ts). */
+  readonly terrainStream = new TerrainStreamer();
+  /** What drawing the textures smaller saved on the lowest detail (textureBudget.ts). */
+  textureSaving?: { textures: number; savedBytes: number };
+  /** Scenery hidden by the hills from where the camera is (occlusion.ts). */
+  readonly occlusion: OcclusionCuller;
   private readonly railway?: RailwayView;
   private readonly street?: StreetLife;
   /** The waterfront lamps (lamps.ts) and how far they are lit; the picture's height (the glows' size). */
@@ -328,6 +342,30 @@ export class DartScene {
       this.woodland.impostors = input.detail === 'low';
       this.fixed.add(this.woodland.group);
     }
+    // The small scenery built across the whole town in one mesh, in tiles by distance (graphics tranche 4).
+    this.detail.tile(this.fixed);
+    this.detail.tile(this.floating);
+    // What the hills hide (graphics tranche 4): every fixed piece of scenery, not what moves about.
+    const town = input.town;
+    this.occlusion = new OcclusionCuller([input.geo.elevation, ...(town ? [{ ...town.spec, values: town.values }] : [])]);
+    const moving = new Set<THREE.Object3D>([this.traffic.group, this.labels, ...(this.woodland ? [this.woodland.group] : []), ...(this.buoys ? [this.buoys] : []), ...(this.street?.movers ?? []), ...(this.railway?.movers ?? [])]);
+    const take = (o: THREE.Object3D) => !moving.has(o) && !(o as THREE.Light).isLight && !(o as THREE.Sprite).isSprite && !(o as THREE.Points).isPoints;
+    this.occlusion.register(this.fixed, take);
+    this.occlusion.register(this.floating, take, true);
+    // On the lowest detail (phones) the scenery's browser-drawn textures at half their size or less.
+    if (input.detail === 'low') {
+      const saving = (this.textureSaving = shrinkCanvasTextures([this.fixed, this.floating]));
+      // The traffic's models are built as the vessels come out: their names' lettering likewise.
+      this.traffic.onBuilt = (root) => {
+        const s = shrinkCanvasTextures([root]);
+        saving.textures += s.textures;
+        saving.savedBytes += s.savedBytes;
+      };
+    }
+    // What moves, looked up where it is every few frames.
+    this.occlusion.track(() => this.traffic.roots);
+    if (this.railway) this.occlusion.track(() => this.railway!.movers);
+    if (this.woodland) this.occlusion.track(() => this.woodland!.group.children);
   }
 
   // ------------------------------------------------------------------ terrain
@@ -366,9 +404,8 @@ export class DartScene {
       for (let i0 = 0; i0 < t.nx - 1; i0 += C) {
         const i1 = Math.min(i0 + C, t.nx - 1);
         const j1 = Math.min(j0 + C, t.ny - 1);
-        const lod = new THREE.LOD();
-        // Full 4 m detail only near the camera; 8 m, then 16 m further off.
-        for (const [step, dist] of [[1, 0], [2, 450], [4, FAR_LOD_M]] as const) {
+        // One level of the chunk: every `step` cells.
+        const level = (step: number): THREE.BufferGeometry => {
           const is: number[] = [];
           for (let i = i0; i < i1; i += step) is.push(i);
           is.push(i1);
@@ -420,8 +457,17 @@ export class DartScene {
           geo.setAttribute('uv', new THREE.BufferAttribute(uv.subarray(0, k * 2), 2));
           geo.setIndex(idx);
           geo.computeBoundingSphere();
-          lod.addLevel(shadowed(new THREE.Mesh(geo, material)), dist);
-        }
+          return geo;
+        };
+        // Full 4 m detail only near the camera (built there, terrainStream.ts); 8 m, then 16 m further off.
+        const lod = new THREE.LOD();
+        const mid = level(2);
+        lod.addLevel(shadowed(new THREE.Mesh(mid, material)), 0);
+        lod.addLevel(shadowed(new THREE.Mesh(mid, material)), 450);
+        lod.addLevel(shadowed(new THREE.Mesh(level(4), material)), FAR_LOD_M);
+        centreLod(lod);
+        const o = lod.position.clone();
+        this.terrainStream.add(lod, () => level(1).translate(-o.x, 0, -o.z));
         lod.name = 'terrain-town';
         this.fixed.add(lod);
       }
@@ -466,10 +512,14 @@ export class DartScene {
           const n1 = g.n0 + (j1 + 0.5) * g.cell;
           if (e0 > tb.eMin + g.cell && e1 < tb.eMax - g.cell && n0 > tb.nMin + g.cell && n1 < tb.nMax - g.cell) continue;
         }
+        // The 8 m grid near the camera (built there, terrainStream.ts), every fourth point further off.
         const lod = new THREE.LOD();
-        for (const [step, dist] of [[1, 0], [4, FAR_LOD_M]] as const) {
-          lod.addLevel(shadowed(new THREE.Mesh(this.chunkGeometry(i0, j0, i1, j1, step, width, height, !this.input.drape), material)), dist);
-        }
+        const far = this.chunkGeometry(i0, j0, i1, j1, 4, width, height, !this.input.drape);
+        lod.addLevel(shadowed(new THREE.Mesh(far, material)), 0);
+        lod.addLevel(shadowed(new THREE.Mesh(far, material)), FAR_LOD_M);
+        centreLod(lod);
+        const o = lod.position.clone();
+        this.terrainStream.add(lod, () => this.chunkGeometry(i0, j0, i1, j1, 1, width, height, !this.input.drape).translate(-o.x, 0, -o.z));
         lod.name = 'terrain';
         this.fixed.add(lod);
       }
@@ -959,6 +1009,24 @@ export class DartScene {
     for (const b of namedBerths()) this.floating.add(b);
   }
 
+  private skipList?: THREE.Object3D[];
+
+  /** Small scenery left out of the water's reflection (graphics tranche 4): people, cars, sleepers, cleats. */
+  reflectionSkip(): readonly THREE.Object3D[] {
+    return (this.skipList ??= [...this.detail.small(), ...(this.street?.movers ?? [])]);
+  }
+
+  /** How far the small scenery is drawn, against detail.ts's rules (detailScale of the graphics settings). */
+  setDetailScale(scale: number): void {
+    this.detailScale = scale;
+    if (this.woodland) {
+      this.woodland.detailScale = scale;
+      // Far trees as impostors beyond 1.4 km except on the top presets (graphics tranche 4; on the lowest scenery
+      // already, package C).
+      this.woodland.impostors = this.input.detail === 'low' || scale < 1.5;
+    }
+  }
+
   /** 0 by day … 1 at night: lights some windows (src/render/scene.ts passes the sun's daylight). */
   /** Letters by the vessels' sidelights for players who cannot tell red from green (src/render/navLights.ts). */
   setLightLabels(on: boolean): void {
@@ -1027,6 +1095,8 @@ export class DartScene {
     if (!f || !this.boats || !this.buoys) return;
     const m = new THREE.Matrix4();
     let k = 0;
+    const cam = u.camera.getWorldPosition(this.cameraAt);
+    const reach = 700 * this.detailScale;
     f.moorings.forEach((b, i) => {
       const swingDeg = mooringSwingDeg(b.h);
       const trot = trotHeading(b.a);
@@ -1041,12 +1111,16 @@ export class DartScene {
         pose = { n: b.n - Math.cos(bowTo) * back, e: b.e - Math.sin(bowTo) * back, heading: bowTo };
       }
       this.boats!.set(i, { n: pose.n, e: pose.e, heading: pose.heading, length: b.l, kind: b.k === 'motor' ? 'motor' : 'yacht', seed: b.h, visible: true });
-      // On a trot, her buoys ahead and astern on the row; on a swinging mooring, the one buoy.
+      // On a trot, her buoys ahead and astern on the row; on a swinging mooring, the one buoy. Only those within
+      // 700 m (E, times the detail scale: a 0.6 m buoy is about two pixels there) are drawn, packed at the front.
       for (const p of trot !== undefined ? trotBuoys(b, trot) : [{ n: b.n, e: b.e }]) {
+        if ((p.e - cam.x) ** 2 + (-p.n - cam.z) ** 2 > reach * reach) continue;
         m.makeTranslation(p.e, 0.05, -p.n);
         this.buoys!.setMatrixAt(k++, m);
       }
     });
+    this.buoys.count = k;
+    this.buoys.visible = k > 0;
     this.buoys.instanceMatrix.needsUpdate = true;
   }
 
@@ -1313,6 +1387,11 @@ export class DartScene {
     for (const l of this.labels.children) l.visible = u.showLabels ? l.position.distanceTo(cam) < LABEL_RANGE_M : l === reveal;
 
     this.woodland?.update(u.camera);
+    this.terrainStream.update(u.camera.getWorldPosition(this.cameraAt));
+    this.detail.update(u.camera.getWorldPosition(this.cameraAt), this.detailScale);
+    // 3,000 sight lines a frame (about 2.4 ms in Node here, E), half that on the lowest detail (phones): a sweep
+    // over 5 or 9 frames each time the camera has moved 30 m.
+    this.occlusion.update(this.cameraAt, u.waterLevel, this.input.detail === 'low' ? 1500 : 3000);
     // The windows' hour: fewer lit late at night, the shops shut (nightHours; a minute's resolution is plenty).
     if (!(Math.abs(u.epochMs - this.hoursAt) < 60000)) {
       const nh = nightHours(u.epochMs);
@@ -1326,7 +1405,7 @@ export class DartScene {
     const fw = trueWindAt(u.windAt, -cam.z, cam.x, wind);
     // The way the wind blows to, in three.js x, z (fromDir is the compass direction it comes from).
     FOLIAGE.uFoliageWind.value.set(-Math.sin(fw.fromDir) * fw.speed, Math.cos(fw.fromDir) * fw.speed);
-    this.street?.update(u.time, u.camera);
+    this.street?.update(u.time, u.camera, this.detailScale);
     if (u.showLabels) this.declutter(u.camera);
   }
 
@@ -1697,7 +1776,9 @@ export function terrainDetail(m: THREE.MeshStandardMaterial, mask?: WaterMask, f
     shader.uniforms.uFoliageTime = FOLIAGE.uFoliageTime;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGround;\nvarying float vUpright;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = transformed;\nvUpright = objectNormal.y;');
+      // The ground's place (e, n from the world: the chunks sit at their own centres, terrainStream.ts centreLod) and
+      // its height (m ODN, the geometry's own: the land is lowered by the water level as a whole).
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = vec3((modelMatrix * vec4(transformed, 1.0)).x, transformed.y, (modelMatrix * vec4(transformed, 1.0)).z);\nvUpright = objectNormal.y;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',

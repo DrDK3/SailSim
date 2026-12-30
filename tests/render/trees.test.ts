@@ -73,6 +73,28 @@ describe('trees', () => {
     expect(meshes(again).map((m) => m.count)).toEqual(meshes(near).map((m) => m.count));
   });
 
+  it('in the middle distance each tree keeps its kind in a single crown; beyond the shadow cascades none casts a shadow (tranche 4)', () => {
+    const tris = (m: THREE.InstancedMesh) => (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3;
+    // 450–830 m from the wood's chunk centres: the middle band.
+    const mid = wood();
+    mid.update(cameraAt(0, 600));
+    const near = wood();
+    near.update(cameraAt(0, 0));
+    expect(meshes(mid).reduce((s, m) => s + m.count, 0)).toBe(mid.count);
+    // Several shapes still (the kinds' proportions), but each a far crown, far fewer triangles than the near ones.
+    expect(new Set(meshes(mid).map((m) => m.geometry.uuid)).size).toBeGreaterThan(2);
+    const most = (w: Woodland) => Math.max(...meshes(w).map(tris));
+    expect(most(mid)).toBeLessThan(most(near) / 2);
+    expect(positions(mid)).toEqual(positions(near));
+    for (const m of meshes(near)) expect(m.castShadow).toBe(true);
+    for (const m of meshes(mid)) expect(m.castShadow).toBe(true);
+    // From 1.85 km (without impostors) the whole wood is beyond the cascades: no shadows.
+    const far = wood(false);
+    far.update(cameraAt(0, 1850));
+    expect(meshes(far).length).toBeGreaterThan(0);
+    for (const m of meshes(far)) expect(m.castShadow).toBe(false);
+  });
+
   it('far off, with impostors on, each tree is two crossed quads (4 triangles) that cast no shadow', () => {
     const w = wood(true);
     w.update(cameraAt(0, 1850));

@@ -1,11 +1,11 @@
-# Graphics fidelity: what is done and the programme for the rest (29 Dec 2026)
+# Graphics fidelity: what is done and the programme for the rest (30 Dec 2026)
 
 The owner asked for the highest graphical fidelity free tools and practical hardware allow, "comparable to a modern,
 premium independent racing game", with water the most important element. The brief covers water (twenty-two
 features), regional water character, environment graphics, eleven named landmarks, living scenery, and five graphics
 presets. That is several months of work. This document records:
 
-- what the first three tranches (branch `water-fidelity`) do;
+- what the first four tranches (branch `water-fidelity`) do;
 - the technique choices and why;
 - the programme for the rest;
 - what needs the owner.
@@ -122,7 +122,7 @@ Where the water is shallow enough, the bed shows through it:
 
 - **Refraction:** the line of sight bends at the surface (Snell's law, by the per-pixel normal) and is followed down to
   the bed. The bed's height is the depth grid the physics uses, so no extra drawing pass is needed and nothing is
-  copied from the screen (§4).
+  copied from the screen (§5).
 - **Depth colour and transparency:** the bed's light is absorbed along the path down and back. River water is
   browner and murkier than the bay's (E); the change runs from north −760 to −1150 m, about the harbour mouth (E).
 - **The bed itself:** mud with weed and shingle in the river; sand with ripples and shingle in the bay.
@@ -419,7 +419,228 @@ of three; same caveat):
 - **Lightning** does not strike anything in the scene, and there are no cloud shadows.
 - **Rain on surfaces:** no running water on walls or splashes on quays.
 
-## 4. Technique choices
+## 4. Tranche 4: optimisation
+
+The scene's cost was measured first, pass by pass and part by part (a probe that counts each pass's draw calls and
+triangles by the scene's groups, and the memory each group holds), so the work went where the cost was. On High, from
+the chase camera in the river, a frame was 1,523 draw calls and 13.2 million triangles:
+
+- 7.3 million for the sun's shadow maps;
+- 3.0 million for the water's reflection;
+- 2.9 million for the screen.
+
+Most of the shadow and reflection triangles were small things far off: parked cars, people, pontoon cleats and
+railway sleepers across the whole town, the woods' full trees out to 850 m, and every tree in range casting a shadow.
+Memory on High (E, each buffer counted once) was about 205 MB of geometry, 60 MB of textures and three 2048² shadow
+maps.
+The largest parts of the geometry:
+
+| Part | MB |
+| --- | --- |
+| The ground (the map and the town's finer grid) | 58 |
+| The traffic's models | 43 |
+| Buildings | 30 |
+| The landmarks' details | 19 |
+| Coast rocks | 13 |
+| Roads | 12 |
+
+### 4.1 Level of detail
+
+- **Small scenery in tiles** (`src/render/detail.ts`). Each kind of small detail was built across the town as one
+  mesh. Now each is split into tiles 150 to 250 m across, and each tile is drawn within a distance and casts a shadow
+  within a shorter one:
+
+  | Part | Drawn within | Shadow within |
+  | --- | --- | --- |
+  | Parked cars | 900 m | 300 m |
+  | The landmarks' details | always | 700 m |
+  | Railway sleepers | 450 m | 150 m |
+  | Pontoon cleats and hoops | 300 m | 100 m |
+  | Pontoon and jetty piles | 900 m | 250 m |
+  | People on the quays and pontoons | 500 m | 120 m |
+  | Benches | 400 m | 120 m |
+
+  - The distances are E: a 0.3 m cleat is about a pixel at 300 m on a 1280 × 720 screen.
+  - They are scaled by the preset: × 0.6 on Low, × 1.5 on Ultra and Cinematic.
+  - The people, cars, sleepers and cleats are also left out of the water's reflection, where each was a few pixels.
+- **Street life and moorings.** The moving cars (within 900 m), the walkers (450 m) and the mooring buoys (700 m) are
+  drawn only near the camera. They are packed at the front of their instanced meshes, so the far ones cost nothing.
+- **Trees** (`src/render/trees.ts`) now have four bands where they had three:
+  - full lobed crowns (about 140 triangles) within 350 m, where the lobes stop showing (E);
+  - each tree's kind in a single crown (about 40 triangles) out to 850 m;
+  - one shape per family beyond that;
+  - impostors (crossed quads) beyond 1.4 km on Low, Medium and High. They were on Low only.
+
+  Trees cast shadows only within the shadow maps' reach (1.1 km), and impostors none.
+- **The ground's levels were picked by the wrong distance.** three.js picks a LOD's level by the camera's distance
+  to the LOD's own position, and every ground chunk's position was the map's origin (the Royal Dart Yacht Club). So
+  the whole map switched its detail at once: all fine near the club, all coarse from Start Bay. Each chunk now sits at
+  its own centre.
+- **Buildings: no distance levels, unlike the plan.**
+  - All the buildings together come to about 180,000 triangles (E, from their 30 MB of vertices), fewer than the
+    woods draw within 850 m.
+  - They are merged in tiles 800 m across, so a distance level would rarely switch.
+  - Occlusion hides those behind the hills (§4.2), which from the bay is most of them.
+- **Shadow maps are redrawn less often** (`src/render/sunlight.ts`):
+  - the nearest cascade, with the boat's own shadow, every frame;
+  - the two farther ones, mostly woods, ground and town, on alternate frames;
+  - any of them at once when the camera has moved 10 m or turned 3° since it was drawn (E).
+
+  A map not redrawn keeps the matrix it was drawn with, so its shadows do not slide.
+
+### 4.2 Occlusion
+
+`src/render/occlusion.ts` uses the ground itself as the occluder:
+
+- Every fixed piece of scenery is registered as a group with its bounds.
+- The map is divided into 64 m cells, each taken at its lowest point in the 8 m elevation grid and the 4 m town grid.
+- From the camera, a sight line is traced over those cells to every cell that holds scenery. This gives the height a
+  thing there must reach to be seen.
+- A group lower than that in every cell it covers is hidden. It moves to a layer that the camera, the reflection
+  camera and the shadow pass do not draw.
+
+It errs towards showing:
+
+- the eye is taken 8 m above the camera, in m ODN, so a high tide lifts it with the water;
+- a thing must be 5 m plus 1% of its distance below the sight line to be hidden (E);
+- everything within 400 m of the camera is drawn (E);
+- trees and buildings hide nothing.
+
+A new set of sight lines is traced each time the camera moves 30 m or rises 4 m. About 12,100 cells are traced,
+3,000 a frame (1,500 on Low), so a sweep takes 5 frames (9 on Low), and the last sweep's answer holds meanwhile. After
+a jump of more than 150 m (a cut, a restart elsewhere), everything is shown until the new sweep is done. Things that
+move (the traffic, the trains, the woods' chunks as they are built and dropped) are looked up every 8 frames, against
+the last sweep, where they are then. A cell that sweep did not trace is traced when something comes into it.
+
+**Why not precomputed, as planned.** Worked out from the camera, the answer holds for the camera's own height: the
+drone sees the town over the hills, and a boat does not. It also needs no data file. A whole sweep costs about
+6 to 9 ms in the page (software rendering, this machine, E), about 2 ms a frame (1 ms on Low) while it runs.
+
+**How the method was chosen.** Cheaper horizon sweeps (XDraw: each cell's horizon from its neighbours') were tried
+first. They were measured against exact sight lines over the real ground:
+
+- taking the lower neighbour hid a quarter less than exact lines did;
+- interpolating between neighbours wrongly hid moored boats up the river, where the sight line runs along a narrow
+  valley (a horizon of 27 m against a true −5 m).
+
+Exact lines on 64 m cells hid 90% of what exact lines on the 8 m grid hid, in 9.8 ms a sweep in Node. On 32 m cells
+they hid 92%, in 75.6 ms.
+
+**Checked by eye.** The same views were drawn with occlusion on and off, at six places: Start Bay towards the harbour
+mouth, the harbour mouth, both ways from Dart Marina, off Noss, and towards Dittisham. Nothing on land or water was
+missing. The only differences were leaves swaying, whitecaps and the moving ferry, cars and people. Two drawings with
+occlusion on differed more than on did from off.
+
+Draw calls and triangles in all passes, with occlusion off and on (High):
+
+| View | Draw calls, off | Draw calls, on | Triangles, off | Triangles, on |
+| --- | --- | --- | --- | --- |
+| Start Bay, 4 m up, towards the harbour mouth | 1,535 | 668 | 1.87 M | 1.04 M |
+| Below Dittisham, looking up the river | 467 | 386 | 2.54 M | 2.22 M |
+
+From the bay it hides 913 of the 1,513 groups, and towards Dittisham 1,301. Most of those are small, so the draw
+calls fall further than the triangles. From the river chase camera off the yacht club, where the town is in view, it
+hides 533.
+
+### 4.3 Terrain streaming
+
+`src/render/terrainStream.ts`. Each of the 287 ground chunks had its finest grid built at load: the whole map at
+8 m, and the town at 4 m. The ground was about 58 MB of geometry, most of it those fine grids, though the camera only
+needs them within a few hundred metres.
+
+Now each chunk's fine level starts as its next level's geometry, so no hole shows. The fine grid is built when the
+camera comes within 300 m of the distance at which it shows, and freed when the camera is 700 m beyond it (both E).
+It builds two chunks every 8 frames, nearest first, or all at once after a jump of 400 m. About 40 to 70 chunks are built
+around the camera at a time.
+
+Measured geometry (E, each buffer counted once):
+
+| Geometry | Tranche 3 | Tranche 4 |
+| --- | --- | --- |
+| On High | 205 MB | 164 MB |
+| The ground, on High | 58.5 MB | 18.6 MB |
+| On Low | 203 MB | 162 MB |
+
+These were taken at the start, off the yacht club, with 52 chunks' fine grids built.
+
+**The buildings are not streamed.** They are merged into meshes 800 m across at load. Streaming them would mean
+building those again on the move, for about 30 MB. Distance levels and occlusion already keep the far and hidden ones
+from being drawn.
+
+### 4.4 Textures
+
+- **On Low** (`src/render/textureBudget.ts`), textures drawn in the browser that are larger than 512 pixels on a
+  side are drawn again at 512:
+  - the scenery's, at load: the Noss marina lettering, the Royal Castle's and the yacht club's signs;
+  - each vessel's name, as the vessel is built. Each was drawn 1,024 pixels wide, and that was most of the saving.
+
+  On Low, the textures fell from 48.9 MB to 31.9 MB (E, each counted once with its mipmaps). The survey had expected
+  little, having looked only at the largest single textures. The player's boat keeps its own.
+- **KTX2 (Basis Universal):** not used. There are no photographic textures to compress yet. It belongs with tranche
+  5, if that brings any.
+
+### 4.5 Shaders compiled before the first frame
+
+Changing the graphics (a preset chosen, or the game lowering it when frames run slow) used to compile the new shaders
+in the next frame, a stall. Now the view compiles every shader in the scene first (`compileAsync`, where the browser
+compiles in parallel), including the hidden ones. Meanwhile the "Preparing the 3D view…" notice shows and the game
+does not run. Without parallel compiling (measured earlier: slower), the shaders compile as they are first drawn, as
+before.
+
+### 4.6 Measurements
+
+Tranche 3's build (d04c5b4) and this one were served side by side and timed in turn on the same machine, by the same
+method as §1.5 (`tools/gfx-bench.mjs`, ms for four frames, 1280 × 720). Each was timed twice, in the opposite order the
+second time. A fifth view was added: from Start Bay, 4 m up, towards the harbour mouth, where the hills hide most of
+the towns.
+
+| View | Low, tranche 3 | Low, tranche 4 | High, tranche 3 | High, tranche 4 | Cinematic, tranche 3 | Cinematic, tranche 4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Start Bay, chase camera | 331, 331 | 295, 292 | 752, 866 | 630, 649 | 1180, 1158 | 935, 924 |
+| Start Bay, behind the wake | 347, 351 | 308, 304 | 818, 809 | 672, 707 | 1318, 1221 | 1018, 979 |
+| River, chase camera | 625, 717 | 483, 479 | 1979, 1943 | 1222, 1292 | 3479, 3279 | 1884, 2123 |
+| Harbour from the drone | 659, 674 | 517, 513 | 2429, 2191 | 1457, 1428 | 3542, 3637 | 2103, 2100 |
+| Start Bay, towards the harbour mouth | 434, 427 | 320, 314 | 854, 907 | 686, 623 | 1440, 1439 | 1024, 1012 |
+
+- **Every view is faster on every preset**, each by more than its own spread between runs (at most 14%):
+  - Low, 11 to 28%;
+  - High, 15 to 38%;
+  - Cinematic, 20 to 42%.
+
+  The river and the harbour gain most, where the woods and the town's small things were.
+- **Draw calls and triangles** for the screen and the shadow maps, as three.js counts them (the reflection is drawn
+  separately and not counted here). On Cinematic, the bloom's last pass resets the count, so it is not shown.
+
+  | View | Calls, tranche 3 | Calls, tranche 4 | Triangles, tranche 3 | Triangles, tranche 4 |
+  | --- | --- | --- | --- | --- |
+  | Start Bay, chase camera, High | 233 | 136 | 2.65 M | 0.31 M |
+  | River, chase camera, High | 1,186 | 854 | 10.2 M | 3.55 M |
+  | Harbour from the drone, High | 1,303 | 994 | 10.8 M | 3.93 M |
+  | Start Bay, towards the harbour mouth, High | 1,328 | 594 | 4.44 M | 0.97 M |
+  | River, chase camera, Low | 374 | 319 | 2.65 M | 1.17 M |
+  | Start Bay, towards the harbour mouth, Low | 1,196 | 590 | 2.30 M | 0.87 M |
+
+- **Shader programs:** 6 more on High, for the far trees' impostors, which High now draws. Low and Cinematic are
+  unchanged.
+- **The final build** (with the halved sweep on Low and the vessels' lettering shrunk) was timed again on Low, with
+  both builds settling for twelve frames instead of six, so the sweep after the camera's move is done before the
+  timing (`tools/gfx-bench.mjs` now settles for twelve). The times, in the table's order, were within the spread
+  above:
+  - tranche 4: 292, 309, 494, 524 and 322;
+  - tranche 3: 337, 370, 631, 689 and 426.
+
+### 4.7 Not done
+
+- **No real GPU** has drawn any of this (#32). The saving in draw calls should matter more on a phone than it does
+  in software rendering, where the pixels cost most. That is unmeasured.
+- **The buildings are not streamed** (§4.3).
+- **No texture compression** (§4.4).
+- **Occlusion by buildings and trees:** the ground alone hides things. In the town, buildings hide the streets behind
+  them, but that would need sight lines through the buildings.
+- **The traffic's models** are now the largest part of the geometry (43 MB on every preset). They are kept as
+  twelve liveries of each size; colouring one model per size for each vessel would save most of it.
+
+## 5. Technique choices
 
 | Technique | Used? | Why |
 | --- | --- | --- |
@@ -432,17 +653,18 @@ of three; same caveat):
 | **Wake map** (render-to-texture) | Yes (Medium and above) | It persists, interacts, drifts on the stream and costs about the same for one boat or thirty. |
 | **Physically based sky** (Hillaire 2020 tables) | Yes (tranche 3) | Sunrise, sunset, twilight and haze follow from one model, and the scene's light is taken from the same tables, so the sky and the lighting agree. The tables cost about 0.15 s of CPU at start-up, spread over frames. |
 | **Volumetric clouds** (raymarched, reprojected) | Yes (Ultra and Cinematic, tranche 3) | Clouds with depth, lit through by the sun at its height. Quarter resolution with a fresh offset each frame keeps the cost to 40 steps a pixel: about a fifth more on a view mostly of sky, nothing measurable on one mostly of land and water (§3.7). A painted layer stays on the other presets, in the reflections and in the environment map. |
+| **Occlusion by sight lines over the ground** | Yes (tranche 4) | The hills are the occluders that matter, and the ground is known in advance. Sight lines from the camera over 64 m cells cost about 10 ms each time the camera moves 30 m, spread over frames, and hold for the camera's own height (§4.2). |
+| **GPU occlusion queries** | No | In WebGL2 a query's answer comes a frame or more late, so things pop in at the edge of a hill, and each query is a draw call of its own. |
 
-## 5. The programme for the rest
+## 6. The programme for the rest
 
-Each tranche is a branch and a draft PR for the owner. Tranche 4 needs no owner input. Tranche 5 needs the scenery
-freeze lifted (§6).
+Each tranche is a branch and a draft PR for the owner. Tranche 5 needs the scenery freeze lifted (§7).
 
 ### Tranche 2: water, the rest (done, §2)
 
 Done as planned, with three differences:
 
-- **Refraction** is traced to the bed in the shader, not done with a screen copy (§4).
+- **Refraction** is traced to the bed in the shader, not done with a screen copy (§5).
 - **The physics' copy of the wakes** is the trails' formula run on the boats' and vessels' recorded tracks, rather
   than a read of the wake map. The two share the formula and the sizes, so they agree.
 - **Added:** the stream's lines on the water, and the fix for a breaking sea from a light air on a strong ebb (§2.4).
@@ -457,17 +679,18 @@ Done as planned, with these differences:
   - the far woods taking the season as the trees do;
   - lit windows following the hour (fewer late at night, the shops shutting).
 
-### Tranche 4: optimisation (no owner input)
+### Tranche 4: optimisation (done, §4)
 
-- **Level of detail:** distance levels for buildings and trees, and impostors (billboards) for far trees.
-- **Occlusion:** the hills between the harbour and the bay hide most of the town from Start Bay. Precompute which
-  groups of buildings can be seen from each area of water, and skip the rest.
-- **Terrain streaming:** load the ground and buildings in tiles by distance, so the river and the bay need not both
-  be in memory on a phone.
-- **Texture compression:** KTX2 (Basis Universal) for photographic textures if tranche 5 brings any. Most textures
-  today are drawn in the browser; on Low they could be drawn at lower resolution.
-- **Shaders:** compile each preset's shaders behind a loading screen, so the first frame after a change does not
-  stall.
+Done as planned, with these differences:
+
+- **Occlusion** is worked out from the camera as it moves, not precomputed for each area of water (§4.2).
+- **The buildings** have no distance levels and are not streamed: they are few triangles, in large tiles, and
+  occlusion hides those behind the hills (§4.1, §4.3).
+- **No texture compression:** there are no photographic textures yet (§4.4).
+- **Added:**
+  - the small scenery (cars, people, cleats, sleepers) in tiles by distance, and out of the reflection;
+  - the shadow maps' farther cascades redrawn on alternate frames;
+  - the fix for the ground's detail levels, which all switched by the distance from the map's origin.
 
 ### Tranche 5: landmarks (needs the scenery freeze lifted)
 
@@ -525,7 +748,7 @@ packaged for desktop:
 WebGPURenderer) later, for compute-shader FFT waves and GPU-driven culling, once it is in every browser the owner
 targets.
 
-## 6. What needs the owner
+## 7. What needs the owner
 
 1. **The scenery freeze (#29):** the brief implies lifting it for the landmarks and living scenery (tranches 5 and 6).
    This document does not lift it. The owner's word is needed.

@@ -311,7 +311,7 @@ export function App({ ctl }: { ctl: SimController }) {
           {ui.runningSlow.lowered ? ` · graphics lowered to ${presetLabel(ui.runningSlow.lowered)}` : ''}
         </div>
       )}
-      {!ui.runningSlow && !ui.paused && ((lowered && !qualityNoteDone) || ui.deviceCheck || ui.warming) && (
+      {!ui.runningSlow && (ui.warming || (!ui.paused && ((lowered && !qualityNoteDone) || ui.deviceCheck))) && (
         <div className="banner paused-pill slow-pill" role="status" data-testid="quality-pill">
           {ui.warming ? (
             'Preparing the 3D view…'

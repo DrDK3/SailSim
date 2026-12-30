@@ -142,6 +142,29 @@ describe('roads and street life', () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(50);
+    // Only the cars near enough to see are drawn, packed at the front of the mesh (graphics tranche 4), each with its
+    // own colour whichever slot it is in; from far off, none.
+    const colourAt = () => {
+      const out = new Map<string, number>();
+      const c = new THREE.Color();
+      for (let i = 0; i < cars.count; i++) {
+        cars.getMatrixAt(i, m);
+        cars.getColorAt(i, c);
+        out.set(new THREE.Vector3().setFromMatrixPosition(m).toArray().map((x) => x.toFixed(3)).join(','), c.getHex());
+      }
+      return out;
+    };
+    const all = colourAt();
+    cam.position.set(0, 50, 0);
+    life.update(0.1, cam, 0.25);
+    const some = colourAt();
+    expect(some.size).toBeGreaterThan(10);
+    expect(some.size).toBeLessThan(all.size);
+    for (const [at, hex] of some) expect(all.get(at)).toBe(hex);
+    cam.position.set(0, 50, -10_000);
+    life.update(0.1, cam);
+    expect(cars.count).toBe(0);
+    expect(cars.visible).toBe(false);
     // Shaped cars (owner, 12 Nov 2026: "less blocky"): the street cars' light version stays under 450 triangles.
     for (const t of [0, 1, 2, 3] as const) expect(carGeometry(t).getAttribute('position').count / 3).toBeLessThan(450);
     // A jointed person (thighs, shins, arms, body, head) stays a small model: under 400 triangles.

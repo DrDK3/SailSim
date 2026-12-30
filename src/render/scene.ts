@@ -36,6 +36,7 @@ import type { SkyState } from '../sim/env/sky';
 import { CLOUD_KM, PhysicalSky } from './physicalSky';
 import { mieExtinction } from './atmosphere';
 import { VolumetricClouds } from './volumetricClouds';
+import { detailScale } from './detail';
 import { Lightning, type Strike } from './lightning';
 import { daylight } from '../sim/env/sun';
 import { CloudDome, Rain } from './weather';
@@ -574,6 +575,7 @@ export class SceneView {
     if (dart) {
       const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
       dart.setSprayViewport(size.y, this.camera.fov);
+      dart.setDetailScale(detailScale(this.graphics));
     }
     this.baseFogDensity = dart ? FOG_DENSITY_DART : FOG_DENSITY;
     this.applyWeather();
@@ -1031,6 +1033,7 @@ export class SceneView {
     this.spray.enabled = g.spray;
     this.spindrift.enabled = g.spray;
     this.fleet.foamOn = g.hullFoam;
+    this.dart?.setDetailScale(detailScale(g));
     this.applyWakeMap(g.wakeMap ?? 'off');
     if (g.clouds === 'volumetric' && !this.volumetric) {
       this.volumetric = new VolumetricClouds();
@@ -1402,6 +1405,7 @@ export class SceneView {
   private reflectionHidden(): THREE.Object3D[] {
     const out: THREE.Object3D[] = [this.water.mesh, this.water.farMesh, this.wake.mesh, this.hullFoam.mesh, this.spray.points, this.spindrift.points, this.rain.lines];
     if (this.volumetric) out.push(this.volumetric.composite);
+    if (this.dart) out.push(...this.dart.reflectionSkip());
     return out;
   }
 

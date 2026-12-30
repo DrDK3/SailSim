@@ -153,3 +153,40 @@ test('a resolution change is drawn in the same frame as the resize, so the scree
   expect(log.filter((x) => x === 'size').length).toBeGreaterThanOrEqual(2);
   expect(errors).toEqual([]);
 });
+
+test('optimisation (graphics tranche 4): what the hills hide is not drawn, the ground streams, Low halves the larger textures', async ({ page }) => {
+  test.setTimeout(180_000 * CI_SLOW);
+  const errors = await ready(page);
+  await expect.poll(() => page.evaluate(() => window.__squib!.controller.getState().dart.status), { timeout: 60_000 * CI_SLOW }).toBe('loaded');
+  type Dart = {
+    textureSaving?: { textures: number; savedBytes: number };
+    occlusion: { counts: { groups: number; hidden: number; cells: number } };
+    terrainStream: { counts: { chunks: number; built: number } };
+  };
+  const read = () =>
+    page.evaluate(() => {
+      const d = (window.__squib!.controller as unknown as { view: { dart: Dart } }).view.dart;
+      return { saving: d.textureSaving, occ: d.occlusion.counts, stream: d.terrainStream.counts };
+    });
+  // A software renderer draws the lowest scenery detail: the scenery's textures over 512 pixels are drawn at 512.
+  const start = await read();
+  expect(start.saving?.textures).toBeGreaterThan(0);
+  expect(start.saving?.savedBytes).toBeGreaterThan(1e6);
+  // The ground's finest grids are built near the camera only.
+  expect(start.stream.built).toBeGreaterThan(0);
+  expect(start.stream.built).toBeLessThan(start.stream.chunks / 2);
+  expect(start.occ.groups).toBeGreaterThan(500);
+  // From Start Bay, 4 m up, looking at the harbour mouth: the hills hide most of the towns and the river.
+  await page.evaluate(() => {
+    const c = window.__squib!.controller as unknown as { view: { freeCamera(p: number[], t: number[]): void } };
+    c.view.freeCamera([1200, 4, 3500], [1134, 8, 3116]);
+  });
+  await expect.poll(async () => (await read()).occ.hidden, { timeout: 60_000 * CI_SLOW }).toBeGreaterThan(start.occ.groups * 0.4);
+  // Back in the harbour, over the town: the near scenery is all drawn again.
+  await page.evaluate(() => {
+    const c = window.__squib!.controller as unknown as { view: { freeCamera(p: number[], t: number[]): void } };
+    c.view.freeCamera([-150, 60, 200], [-300, 0, -100]);
+  });
+  await expect.poll(async () => (await read()).occ.hidden, { timeout: 60_000 * CI_SLOW }).toBeLessThan(start.occ.groups * 0.4);
+  expect(errors).toEqual([]);
+});

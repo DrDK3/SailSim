@@ -2811,6 +2811,7 @@ export class SimController {
       const next = order[Math.min(order.length - 1, at + 1)]!;
       if (next === g.preset) return;
       v.applyGraphics(presetSettings(next, g.cameraMotion), false);
+      this.warmShaders();
       this.resetDynamicResolution();
       this.settlePace();
       this.runningSlow = { ratio: this.runningSlow?.ratio ?? 1, lowered: next };
@@ -2905,6 +2906,8 @@ export class SimController {
     this.dynRes.reset();
     if (this.view) this.view.dynamicScale = 1;
     this.view?.applyGraphics(g, true);
+    // The new preset's shaders compiled behind the "Preparing" notice, not in the next frame (graphics tranche 4).
+    this.warmShaders();
     this.settlePace();
     this.publish(true);
   }
@@ -3427,6 +3430,7 @@ export class SimController {
       const next = order[Math.min(order.length - 1, at + 1)]!;
       if (next !== g.preset) {
         this.view.applyGraphics(presetSettings(next, g.cameraMotion), false);
+        this.warmShaders();
         w.lastLowered = performance.now();
         // Its own recompiling is not more slowness (the next step down is still at least 30 s away).
         w.skipFrames = Math.max(w.skipFrames, 4);

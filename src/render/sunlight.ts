@@ -45,6 +45,23 @@ export function shadowQuality(renderer: THREE.WebGLRenderer, preferred?: ShadowQ
 
 const MAX_FAR = 1100;
 
+/**
+ * How often each cascade's map is redrawn (frames) and on which frame of the cycle: the nearest every frame (the boat's
+ * own shadow), the two farther ones, mostly the static woods, terrain and town, on alternate frames (graphics
+ * tranche 4, E). A map not redrawn keeps the matrix it was drawn with, so a static shadow stays where it was.
+ */
+export const CASCADE_EVERY = [1, 2, 2] as const;
+const CASCADE_PHASE = [0, 0, 1] as const;
+/** A camera that has moved or turned this much since a cascade was drawn redraws it at once (E). */
+const REDRAW_MOVE_M = 10;
+const REDRAW_TURN = Math.cos((3 * Math.PI) / 180);
+
+/** Whether a cascade is due on frame `frame`, or forced by the camera's move since it was drawn. */
+export function cascadeDue(index: number, frame: number, movedM: number, turnCos: number): boolean {
+  const every = CASCADE_EVERY[index] ?? 1;
+  return frame % every === (CASCADE_PHASE[index] ?? 0) % every || movedM > REDRAW_MOVE_M || turnCos < REDRAW_TURN;
+}
+
 type Hook = THREE.Material['onBeforeCompile'];
 
 export class SunLight {
@@ -58,6 +75,11 @@ export class SunLight {
   /** Shared by every set-up material's shader: updated once a frame. */
   private readonly uniforms = { CSM_cascades: { value: [] as THREE.Vector2[] }, cameraNear: { value: 0.1 }, shadowFar: { value: MAX_FAR } };
   private readonly direction = new THREE.Vector3(0, 1, 0);
+  private frame = 0;
+  /** The camera's position and view direction when each cascade was last drawn. */
+  private readonly drawnFrom: { at: THREE.Vector3; look: THREE.Vector3 }[] = [];
+  private readonly look = new THREE.Vector3();
+  private readonly at = new THREE.Vector3();
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -73,6 +95,10 @@ export class SunLight {
       for (const l of this.csm.lights) {
         l.shadow.bias = -0.0002;
         l.shadow.normalBias = 0.04;
+        // Redrawn when due (update), not every frame.
+        l.shadow.autoUpdate = false;
+        l.shadow.needsUpdate = true;
+        this.drawnFrom.push({ at: new THREE.Vector3(Infinity, 0, 0), look: new THREE.Vector3() });
       }
     } else {
       const sun = new THREE.DirectionalLight(0xfff3e0, 2.2);
@@ -115,6 +141,16 @@ export class SunLight {
     }
     this.camera.updateMatrixWorld();
     this.csm!.update();
+    const at = this.at.setFromMatrixPosition(this.camera.matrixWorld);
+    this.camera.getWorldDirection(this.look);
+    this.csm!.lights.forEach((l, i) => {
+      const from = this.drawnFrom[i]!;
+      if (!cascadeDue(i, this.frame, from.at.distanceTo(at), from.look.dot(this.look))) return;
+      l.shadow.needsUpdate = true;
+      from.at.copy(at);
+      from.look.copy(this.look);
+    });
+    this.frame++;
     (this.csm as unknown as { _getExtendedBreaks(t: THREE.Vector2[]): void })._getExtendedBreaks(this.uniforms.CSM_cascades.value);
     this.uniforms.cameraNear.value = this.camera.near;
     this.uniforms.shadowFar.value = Math.min(this.camera.far, MAX_FAR);

@@ -189,6 +189,10 @@ export class StreetLife {
   private readonly sc = new THREE.Vector3(1, 1, 1);
   private lastTime?: number;
   private daylight = 1;
+  /** Each car's colour and each walker's shirt and motion, by mover: the meshes hold only those drawn, packed. */
+  private readonly carColours: THREE.Color[] = [];
+  private readonly walkerColours: THREE.Color[] = [];
+  private readonly walkerMotion: [number, number, number, number][] = [];
 
   constructor(private readonly o: StreetLifeOptions) {
     this.rng = createRng(o.seed ?? 4242);
@@ -243,7 +247,10 @@ export class StreetLife {
     const carMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3 });
     this.carMesh = new THREE.InstancedMesh(carGeo, carMat, this.cars.length);
     this.carMesh.name = 'cars';
-    this.cars.forEach((_, i) => this.carMesh.setColorAt(i, new THREE.Color(CAR_COLOURS[Math.floor(this.rng.next() * CAR_COLOURS.length)]!)));
+    this.cars.forEach((_, i) => {
+      this.carColours.push(new THREE.Color(CAR_COLOURS[Math.floor(this.rng.next() * CAR_COLOURS.length)]!));
+      this.carMesh.setColorAt(i, this.carColours[i]!);
+    });
     // Parked cars: along the town streets, on the left kerb, about one space in two taken.
     const parked: THREE.Matrix4[] = [];
     for (const i of this.drive) {
@@ -284,8 +291,10 @@ export class StreetLife {
     this.walkers.forEach((w, i) => {
       const mesh = this.walkerMeshes[i % looks]!;
       const j = Math.floor(i / looks);
-      mesh.setColorAt(j, new THREE.Color(SHIRT_COLOURS[Math.floor(this.rng.next() * SHIRT_COLOURS.length)]!));
-      setMotion(mesh, j, w.phase, gaitRate(w.v, w.scale), ACT.walk, this.rng.next());
+      this.walkerColours.push(new THREE.Color(SHIRT_COLOURS[Math.floor(this.rng.next() * SHIRT_COLOURS.length)]!));
+      this.walkerMotion.push([w.phase, gaitRate(w.v, w.scale), ACT.walk, this.rng.next()]);
+      mesh.setColorAt(j, this.walkerColours[i]!);
+      setMotion(mesh, j, ...this.walkerMotion[i]!);
     });
     this.walkerMesh = this.walkerMeshes[0]!;
     // People standing about on the quays (with the land) and the pontoons (floating with the tide), doing
@@ -343,25 +352,50 @@ export class StreetLife {
     this.daylight = day;
   }
 
-  /** Move the cars and walkers on by the frame's time (s); far ones are not drawn. */
-  update(time: number, camera: THREE.Camera): void {
+  /**
+   * Move the cars and walkers on by the frame's time (s). Only those near enough to see are drawn (900 m for a car,
+   * 450 m for a walker, E, times `scale`: detail.ts's detailScale), packed at the front of each mesh, so the far
+   * ones cost nothing (graphics tranche 4; they were drawn shrunk to nothing).
+   */
+  update(time: number, camera: THREE.Camera, scale = 1): void {
     const dt = this.lastTime === undefined ? 0 : Math.max(0, Math.min(0.25, time - this.lastTime));
     this.lastTime = time;
     const cam = camera.position;
     const activeCars = Math.round(this.cars.length * (0.25 + 0.75 * this.daylight));
+    let k = 0;
     this.cars.forEach((c, i) => {
       this.advance(c, dt, true);
-      this.place(this.carMesh, i, c, 0.05, i < activeCars, cam, 1500);
+      if (this.place(this.carMesh, k, c, 0.05, i < activeCars, cam, 900 * scale)) this.carMesh.setColorAt(k++, this.carColours[i]!);
     });
-    this.carMesh.instanceMatrix.needsUpdate = true;
+    this.packed(this.carMesh, k);
     const activeWalk = Math.round(this.walkers.length * (0.15 + 0.85 * this.daylight));
     const looks = this.walkerMeshes.length;
+    const slots = new Array<number>(looks).fill(0);
     this.walkers.forEach((w, i) => {
       this.advance(w, dt, false);
-      this.place(this.walkerMeshes[i % looks]!, Math.floor(i / looks), w, 0, i < activeWalk, cam, 450, w.scale);
+      const mesh = this.walkerMeshes[i % looks]!;
+      const j = slots[i % looks]!;
+      if (this.place(mesh, j, w, 0, i < activeWalk, cam, 450 * scale, w.scale)) {
+        mesh.setColorAt(j, this.walkerColours[i]!);
+        setMotion(mesh, j, ...this.walkerMotion[i]!);
+        slots[i % looks] = j + 1;
+      }
     });
-    for (const m of this.walkerMeshes) m.instanceMatrix.needsUpdate = true;
+    this.walkerMeshes.forEach((m, v) => this.packed(m, slots[v]!));
     peopleTime.value = time;
+  }
+
+  /** The moving cars and walkers (the view leaves them out of the water's reflection). */
+  get movers(): THREE.Object3D[] {
+    return [this.carMesh, ...this.walkerMeshes];
+  }
+
+  /** A mesh holding `count` instances at its front this frame. */
+  private packed(mesh: THREE.InstancedMesh, count: number): void {
+    mesh.count = count;
+    mesh.visible = count > 0;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
   /** On along the segment; at its end, on to a connected road (cars) or back the way they came (walkers). */
@@ -392,7 +426,8 @@ export class StreetLife {
     x.side = Math.min(1.6, ROAD_WIDTH[ns.c]! / 4);
   }
 
-  private place(mesh: THREE.InstancedMesh, i: number, x: Mover, lift: number, active: boolean, cam: THREE.Vector3, range: number, scale = 1): void {
+  /** Put a mover in slot `i` of the mesh if it is active and within `range`; whether it was. */
+  private place(mesh: THREE.InstancedMesh, i: number, x: Mover, lift: number, active: boolean, cam: THREE.Vector3, range: number, scale = 1): boolean {
     const seg = this.segs[x.seg]!;
     const p = along(seg, x.s);
     const de = p.de * x.dir;
@@ -401,15 +436,12 @@ export class StreetLife {
     const e = p.e - dn * x.side;
     const n = p.n + de * x.side;
     const far = (e - cam.x) ** 2 + (-n - cam.z) ** 2 > range * range;
-    if (!active || far) {
-      this.m.makeScale(0, 0, 0);
-      mesh.setMatrixAt(i, this.m);
-      return;
-    }
+    if (!active || far) return false;
     // The models face -z: a turn of -atan2(de, dn) about y points them along (de, dn).
     this.q.setFromAxisAngle(this.v.set(0, 1, 0), -Math.atan2(de, dn));
     this.m.compose(this.v.set(e, this.heightAt(e, n) + lift, -n), this.q, this.sv.set(scale, scale, scale));
     mesh.setMatrixAt(i, this.m);
+    return true;
   }
 
   /** Where a car or walker stands: the road's surface if there is one, else the ground. */

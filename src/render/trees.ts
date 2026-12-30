@@ -32,7 +32,15 @@ export interface WoodlandInput {
 
 const CHUNK = 400;
 const SPACING = 8.5;
-const NEAR_M = 850;
+/**
+ * Within this the trees have their lobed crowns (about 140 triangles); out to MID_M each keeps its kind's shape with
+ * a single crown (about 40), beyond that one shape per family. Graphics tranche 4 (E: a 12 m tree is about 30 pixels
+ * tall at 350 m on a 1280 × 720 screen, where the lobes stop showing); times the detail scale.
+ */
+const NEAR_M = 350;
+const MID_M = 850;
+/** Trees cast shadows only within the sun's shadow cascades (src/render/sunlight.ts, 1.1 km). */
+const SHADOW_M = 1100;
 const FAR_M = 2300;
 /** Beyond this the trees are crossed-quad impostors (package C), when they are on. */
 const IMPOSTOR_M = 1400;
@@ -246,6 +254,8 @@ export class Woodland {
    * triangles than before the tree shapes, with no measurable change in frame time under software rendering (package C).
    */
   impostors = false;
+  /** The near band's reach, times this (src/render/detail.ts detailScale). */
+  detailScale = 1;
   private readonly impostorMat = { broad: impostorMaterial('broad'), conifer: impostorMaterial('conifer') };
   private readonly built = new Set<Chunk>();
   private readonly occupied: Set<number>;
@@ -426,8 +436,13 @@ export class Woodland {
       wanted.push([d, c]);
     }
     for (const [d, c] of wanted) {
-      const band: Band = d < NEAR_M ? 'near' : this.impostors && d > IMPOSTOR_M ? 'impostor' : 'far';
-      if (c.meshes && c.meshes.band === band) continue;
+      const band: Band = d < NEAR_M * this.detailScale ? 'near' : d < MID_M ? 'mid' : this.impostors && d > IMPOSTOR_M ? 'impostor' : 'far';
+      // Shadows only from chunks reaching into the cascades (the nearest point of the chunk).
+      const cast = band !== 'impostor' && d - CHUNK * Math.SQRT1_2 < SHADOW_M;
+      if (c.meshes && c.meshes.band === band) {
+        for (const m of c.meshes.list) m.castShadow = cast;
+        continue;
+      }
       if (c.meshes) this.dropMeshes(c);
       if (!c.trees.broad.length && !c.trees.conifer.length) continue;
       const list: THREE.InstancedMesh[] = [];
@@ -444,9 +459,12 @@ export class Woodland {
       // The shapes near only (inside 850 m, where they show): far crowns and impostors draw each family in one shape,
       // so the far chunks cost the draw calls they did before the shapes (package C: sail-close stayed within the
       // Smooth budget of 700 calls).
+      // The mid band keeps each tree's kind (its crown's proportions) in the far crown's few triangles.
       const near = band === 'near';
-      add(c.trees.broad, near ? BROAD_KINDS : 1, near ? this.geo.broadNear : this.geo.broadFar, this.impostorMat.broad, this.material);
-      add(c.trees.conifer, near ? CONIFER_KINDS : 1, near ? this.geo.coniferNear : this.geo.coniferFar, this.impostorMat.conifer, this.coniferMaterial);
+      const shaped = near || band === 'mid';
+      add(c.trees.broad, shaped ? BROAD_KINDS : 1, near ? this.geo.broadNear : this.geo.broadFar, this.impostorMat.broad, this.material);
+      add(c.trees.conifer, shaped ? CONIFER_KINDS : 1, near ? this.geo.coniferNear : this.geo.coniferFar, this.impostorMat.conifer, this.coniferMaterial);
+      for (const m of list) m.castShadow = cast;
       c.meshes = { near: band === 'near', band, list };
       if (list.length) this.group.add(...list);
       this.built.add(c);
@@ -471,7 +489,7 @@ export class Woodland {
 
 const Y = new THREE.Vector3(0, 1, 0);
 
-type Band = 'near' | 'far' | 'impostor';
+type Band = 'near' | 'mid' | 'far' | 'impostor';
 
 /** The trees of one kind from a list (the kind from a hash of each tree's position: the same tree, the same kind). */
 function byKind(list: Float32Array, kinds: number, k: number): Float32Array {
