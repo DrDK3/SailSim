@@ -50,12 +50,12 @@ import type { WakeMap } from './wakeMap';
 import type { SeaUniforms } from './boatWater';
 import { DetailCuller } from './detail';
 // SailSim: Gull Britannia's building fronts and roofs (docs/PORTED.md, step 2).
-import { FINISH, FLAG, facadeMaterial } from './fabric/facade';
+import { FINISH, FLAG, facadeMaterial, inShopStreets } from './fabric/facade';
 import { doorBaysOn, runsOf } from './fabric/bays';
 import { ROOF, SHED_CLASSES, flatFrame, flatKind, roofKind, type FlatFrame } from './fabric/roofs';
 import { Shops, shopCode } from './fabric/shops';
 import { hash01, lowStorey, rowsUnder } from './fabric/streetFit';
-import { TODAY_TRADE_WEIGHTS, todayFront } from './fabric/today';
+import { TODAY_TRADE_WEIGHTS, todayFront, todayShopsOf } from './fabric/today';
 import { centreLod, TerrainStreamer } from './terrainStream';
 import { OcclusionCuller } from './occlusion';
 import { shrinkCanvasTextures } from './textureBudget';
@@ -706,6 +706,8 @@ export class DartScene {
     // in Dartmouth), the hidden building or wall is left out. Drawn, two surfaces in one place take turns to show as
     // the view moves (owner, 11 Nov 2026: "flickering on BRNC").
     const cover = buildingCover(f.buildings);
+    // SailSim: today's shops, by building (fabric/today.ts).
+    const todayShops = todayShopsOf(f.buildings.map((bb) => bb.r as readonly (readonly [number, number])[]));
     type BuildingRecord = (typeof f.buildings)[number];
     const drawOne = (bData: BuildingRecord, idx: number, spec: LandmarkSpec | undefined) => {
       const ring = bData.r;
@@ -736,7 +738,10 @@ export class DartScene {
       const cn0 = ring.reduce((a, p) => a + p[1], 0) / ring.length;
       const noss = !spec && Math.hypot(ce0 - NOSS.centre[0], cn0 - NOSS.centre[1]) < NOSS.radius && b.b < 8;
       const town = TOWNS.some((t) => ce0 >= t.eMin && ce0 <= t.eMax && cn0 >= t.nMin && cn0 <= t.nMax);
-      const shop = !spec && !church && !chapel && !!b.n && town && b.b < 8 && (b.c === null || b.c === 'retail' || b.c === 'commercial');
+      // SailSim: (today) a shopfront where a shop, cafe, restaurant or pub is today, with its trade (fabric/todayShops.json),
+      // in place of Gull Britannia's rule of a named building low in the town with a trade dealt by chance.
+      const todayTrade = !spec && !church && !chapel && town ? todayShops.get(idx) : undefined;
+      const shop = todayTrade !== undefined;
       const look: Look | undefined = spec ?? (noss ? NOSS.look : church || chapel ? { walls: 0x8a8378, roof: 0x3d4148, win: WIN.tall, shape: 'g' } : undefined);
       const landmark = !!look;
       const wall = look ? lin(look.walls).map((c) => c * 0.72) : wallPalette[(idx * 7919) % wallPalette.length]!;
@@ -805,7 +810,7 @@ export class DartScene {
       const garage = b.c === 'garage';
       const storeys = Math.max(1, Math.round(wallH / STOREY_M));
       const wallHex = wallHexes[(idx * 7919) % wallHexes.length]!;
-      const front = look ? undefined : todayFront(idx, wallHex, { storeys, shop, garage, slateHung });
+      const front = look ? undefined : todayFront(idx, wallHex, { storeys, shop, garage, slateHung, core: inShopStreets(ce0, cn0) });
       // A landmark keeps its own colour: stone for a church or chapel (with no painted board at its eaves), brick for
       // the College's brick and stone, painted render for the rest.
       const lookFinish = church || chapel ? FINISH.rubble : look?.win === WIN.brickAndStone ? FINISH.brick : FINISH.paint;
@@ -831,7 +836,7 @@ export class DartScene {
       // A shop's front is its street walls (or its main front): the fascia, the goods and its one door; its other walls
       // are a house's.
       const shopEdges = shop ? pts.flatMap((p0, i) => ((anyStreet ? streetEdge[i] : i === mainEdge) ? [{ a: p0, b: pts[(i + 1) % pts.length]! }] : [])) : [];
-      const shopOf = shopEdges.length ? shops.take(idx, shopEdges, { weights: TODAY_TRADE_WEIGHTS }) : undefined;
+      const shopOf = shopEdges.length ? shops.take(idx, shopEdges, { trade: todayTrade, weights: TODAY_TRADE_WEIGHTS }) : undefined;
       const tradeCode = shopOf ? shopCode(shopOf.trade, shopOf.look) : 0;
       const seedFrac = winFlag % 1;
       const roofSeed = (idx * 37) % 97;

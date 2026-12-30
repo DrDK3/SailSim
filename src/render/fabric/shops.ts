@@ -55,12 +55,22 @@ export const TRADE_LIST = [
   { word: 'ESTATE AGENT', w: 0 },
   { word: 'RESTAURANT', w: 0, veiled: true },
   { word: 'DRY CLEANERS', w: 0 },
-  { word: 'ELECTRICITY SHOWROOM', w: 0 },
+  // SailSim: (today) the electricity board's showroom is long gone from the high street; its place in the sheets holds
+  // today's ice-cream parlour, with the confectioner's display (./todayShops.json).
+  { word: 'ICE CREAM', w: 0, tile: 'CONFECTIONER' },
   { word: 'AUCTION ROOMS', w: 0 },
   { word: "CHILDREN'S WEAR", w: 0 },
   { word: 'CARPETS', w: 0 },
   { word: "LADIES' WEAR", w: 0 },
-] as const satisfies readonly { word: string; w: number; tiles?: boolean; veiled?: boolean }[];
+  // SailSim: (today) the trades of today's waterfronts that 1967 had no word for (./todayShops.json), in the sheet's five
+  // free cells. Each borrows the display of a trade that sells the like (`tile`, and `alt` its second; names as
+  // windowSheet.json `tiles`): clothes, the beach shop's buckets and china, pictures, a grocer's shelves, a pub's glass.
+  { word: 'CLOTHING', w: 0, tile: "LADIES' WEAR", alt: 'OUTFITTER' },
+  { word: 'GIFTS', w: 0, tile: 'VARIETY STORE', alt: 'CHINA SHOP' },
+  { word: 'GALLERY', w: 0, tile: 'ANTIQUES', alt: 'AUCTION ROOMS' },
+  { word: 'DELI', w: 0, tile: 'GROCER', alt: 'grocerThin' },
+  { word: 'PUB', w: 0, veiled: true, tile: 'veiled' },
+] as const satisfies readonly { word: string; w: number; tiles?: boolean; veiled?: boolean; tile?: string; alt?: string }[];
 
 export const TRADES: readonly string[] = TRADE_LIST.map((t) => t.word);
 

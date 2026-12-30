@@ -3,7 +3,7 @@ import { FINISH, FLAG, HOUSE_LAMP_GAIN, TODAY_COAT, TODAY_SIDE_AGE, coatAge } fr
 import { Shops, TRADE_LIST } from '../../src/render/fabric/shops';
 import { TODAY_ROOF_AGE } from '../../src/render/fabric/roofs';
 import { rowsUnder } from '../../src/render/fabric/streetFit';
-import { TODAY_TRADES, TODAY_TRADE_WEIGHTS, todayFront } from '../../src/render/fabric/today';
+import { TODAY_MODERN, TODAY_TRADES, TODAY_TRADE_WEIGHTS, todayFront } from '../../src/render/fabric/today';
 import { oneRow } from '../../src/render/dart';
 
 /**
@@ -84,5 +84,22 @@ describe("today's fronts", () => {
     expect(HOUSE_LAMP_GAIN).toBeGreaterThan(1);
     // Today's roofs: well under a third of 1967's moss and lichen (the owner chose a brighter, cleaner town).
     expect(TODAY_ROOF_AGE).toBeLessThan(0.25);
+  });
+
+  it("gives a share of today's houses replacement windows, fewer in the old shopping streets, none on a shop", () => {
+    const share = (core: boolean, shop = false) => {
+      let n = 0;
+      for (let i = 0; i < 4000; i++) {
+        const f = todayFront(i, 0xf2efe6, { storeys: 3, shop, garage: false, slateHung: false, core });
+        if (f.flags & FLAG.modern) {
+          n++;
+          expect(f.flags & FLAG.sixPane).toBe(0);
+        }
+      }
+      return n / 4000;
+    };
+    expect(Math.abs(share(false) - TODAY_MODERN.elsewhere)).toBeLessThan(0.04);
+    expect(Math.abs(share(true) - TODAY_MODERN.core)).toBeLessThan(0.03);
+    expect(share(false, true)).toBe(0);
   });
 });

@@ -3,6 +3,9 @@ import SHEET from './windowSheet.json';
 import { TRADE_LIST } from './shops';
 
 /**
+ * SailSim: the displays are drawn with today's words (tools/vitrine, windowWords.json `today`), and today's trades that
+ * 1967 had no display for borrow one (shops.ts `tile`).
+ *
  * What is in the shop windows of 1967 (the owner, 28 Dec 2026: "please improve shop windows, where they currently are poor
  * quality"). Gull Britannia: (vitrine) one display a trade, and a second for the commonest, each a set modelled in full (its
  * bed, its shelves, its tins and loaves) and lit through its glass from the street, traced beforehand by tools/vitrine and
@@ -26,9 +29,17 @@ export const GOODS_NAMED = 32;
 /** Gull Britannia: (trades2) how many of the record's trades stand before the blind's tile; the rest come after it. */
 export const GOODS_FIRST = 7;
 export const GOODS_BLIND = GOODS_NAMED + GOODS_FIRST;
+/** SailSim: the tile of the display named `name` (windowSheet.json `tiles`). */
+export function tileNamed(name: string): number {
+  const k = SHEET.tiles.indexOf(name);
+  if (k < 0) throw new Error(`no display named ${name} in windowSheet.json`);
+  return k;
+}
+/** SailSim: (today) the tile a trade borrows from another (shops.ts `tile`), by trade (0-based). */
+export const GOODS_BORROWED: readonly (number | undefined)[] = TRADE_LIST.map((t) => ('tile' in t ? tileNamed(t.tile) : undefined));
 /** The tile of a trade (0-based, as TRADE_LIST; one past its end is a front with its blind down). */
 export const goodsTile = (i: number): number =>
-  i < GOODS_DEALT ? i : i === TRADE_LIST.length ? GOODS_BLIND : GOODS_NAMED + i - GOODS_DEALT + (i < GOODS_DEALT + GOODS_FIRST ? 0 : 1);
+  GOODS_BORROWED[i] ?? (i < GOODS_DEALT ? i : i === TRADE_LIST.length ? GOODS_BLIND : GOODS_NAMED + i - GOODS_DEALT + (i < GOODS_DEALT + GOODS_FIRST ? 0 : 1));
 /** Tiles after the trades': a second display for the commonest trades, then the veiled glass of a bar. */
 export const GOODS_EXTRA = { grocerThin: 25, bakerAlt: 26, greengrocerAlt: 27, newsAlt: 28, butcherAlt: 29, chemistAlt: 30, veiled: 31, cafeAlt: 48, draperAlt: 49 } as const;
 const SECOND: Readonly<Record<string, number>> = {
@@ -42,7 +53,7 @@ const SECOND: Readonly<Record<string, number>> = {
   DRAPER: GOODS_EXTRA.draperAlt,
 };
 /** For each trade (index = trade − 1), the tile of its second display (or its own). */
-export const GOODS_ALT: readonly number[] = TRADE_LIST.map((t, i) => SECOND[t.word] ?? goodsTile(i));
+export const GOODS_ALT: readonly number[] = TRADE_LIST.map((t, i) => SECOND[t.word] ?? ('alt' in t ? tileNamed(t.alt) : goodsTile(i)));
 
 /** The tile in metres: along the window, up it, and how much higher a thing is drawn for each metre it stands back. */
 export const GOODS_WIDE = SHEET.wide;

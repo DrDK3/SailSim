@@ -863,7 +863,7 @@ In order, the cheapest gain for the whole picture first:
 7. **Wildlife models:** the jointed birds and the seal in place of §6's.
 8. **Clouds on Medium and High** as Gull Britannia draws them on its middle preset.
 
-What is of 1967 in what comes across is replaced with today's, or left out.
+What is of 1967 in what comes across is replaced with today's, or left out: §7.6 lists it.
 
 Each step is a tranche of its own here, with pictures against Gull Britannia's at the same place, measurements, and
 what was left out.
@@ -998,6 +998,87 @@ Left for later:
 - The real pipes, hoods and lamps near the camera (`nearThings.ts`): the shader paints them at every distance.
 - Wall plans and side-wall openings (`wallPlan.ts`, `sideWalls.ts`): Gull Britannia draws these from its 1967 survey.
 - The landmarks' own models keep their earlier materials.
+
+### 7.6 Today's town (31 Dec 2026)
+
+The owner: "Update the scenery and accuracy of buildings to reflect the area as it is today: the Gull Britannia
+scenery is from 1967 and needs to be adapted/updated."
+
+Already today's before this: every building's outline and height (Overture Maps 2026, from OpenStreetMap and Microsoft's
+footprints: SOURCES G1, G6), the landmarks (§5, from today's photographs), the roads, the marinas and the moorings.
+What came across from Gull Britannia was its way of drawing, and with it some of its 1967. Gull Britannia's 1967 is
+also not quite the real one: the game imagines Britain under occupation, and that showed in the shop windows (cards in
+Russian, rationing, a censor's jokes) and on the door cards.
+
+| What | Gull Britannia (1967) | SailSim now (today) | From |
+| --- | --- | --- | --- |
+| Which buildings are shops | A named building low in the town (173) | A building where a shop, cafe, restaurant or pub is today (157; 93 of them were shops before) | Overture places, Dec 2026 (G11) |
+| Their trades | Dealt by chance from 1967's: drapers, bootmakers, tobacconists, a wool shop | Each shop's own: clothing 22, cafes 20, restaurants 17, gifts 13, pubs 13, estate agents 10, hairdressers 9, galleries 8, booksellers 7, delis 7, and 15 trades of fewer | G11 |
+| The words on the window cards | Shillings and pence ("1/4", "9d", "7 gns"), rationing ("NO SUGAR", "ONE PACKET PER PATRIOT"), Russian ("ОЧЕРЕДЬ"), the regime ("WATCHES SET TO MOSCOW TIME", "DITTISHAM PERMIT NEEDED") | Today's: decimal prices (E), today's goods and services ("PASSPORTS CHECK AND SEND", "LOCAL HONEY FROM DARTMOOR", "SEA VIEWS NEW TO MARKET"). 183 of the 366 words changed; all 50 displays redrawn | GB2 |
+| The travel agent's fourth poster | Onion domes, "MOSCOW BY COACH" | A river, a bridge and a clock tower, "LONDON BY TRAIN" | GB2 |
+| The third door card | ПЕРЕРЫВ (Russian: on a break) | BACK SOON | |
+| Shopfront paint | Dark green, maroon, navy, black, stone; gilt lettering on half | Navy, charcoal, dark green, black, sage, grey-blue and off-white, few maroons, the light ones painted all one colour; cream or white lettering, gilt on fewer (E) | |
+| Windows | Timber sashes on every house | Replacement windows (no glazing bars, a mullion and a transom) on two houses in five away from the old shopping streets and one in seven in them (E) | |
+| Shed roofs | Asbestos-cement on a third | On a tenth; profiled steel on more (E) | |
+| Weathering, soot | 1967's | Painted within about six years, little moss, little soot (§7.5) | |
+
+New trade words (in the lettering sheet's five free cells, and in place of the electricity showroom) borrow the display
+of a trade that sells the like: CLOTHING the ladies' wear and the outfitter's, GIFTS the beach shop's buckets and the
+china shop's, GALLERY the antique shop's pictures and the auction room's, DELI the grocer's, ICE CREAM the
+confectioner's, and a PUB has veiled glass. Fascias carry the trade's word, never a business's name.
+
+Not brought across at all: Gull Britannia's 1967 street lines and palette (`streets67.ts`, imported but not called),
+its record's trades, and its near things (milk bottles on the step, coal bunkers: not drawn in SailSim).
+
+Not yet today's, and open:
+- The goods in the displays are still Gull Britannia's 1960s objects (tins, wireless sets, typewriters in the newspaper
+  office); only the words are today's. The trades of today mostly use the newer displays (clothes, pictures, the beach
+  shop), but a deli has a 1960s grocer's shelves.
+- No solar panels on roofs, satellite dishes, today's signs or street furniture.
+- The places data carry some shops that have closed (the confidence and closed marks leave most out). No one has walked
+  the streets to check which building has which shop.
+- One trade a building: a long building with several shops shows the first by the order in `tools/geodata/today_shops.py`.
+
+Pictures (High, software renderer; each pair is before above, after below; before is the brighter pass of §7.5):
+
+- `docs/img/today/corner-cafe.jpg`: Dartmouth from above the old shopping streets. The building at the bottom left was
+  an ironmonger by the old rule and is a house today; the red-brick corner building is a cafe today and has its
+  shopfront, with the trade on the fascia.
+- `docs/img/today/embankment.jpg`: the Embankment's row. The same three shops, now in sage, charcoal and grey-blue in
+  place of navy, green and navy.
+- `docs/img/today/kingswear.jpg`: Kingswear by the ferry. The low building on the quay has a shopfront today.
+- `docs/img/today/windows.jpg`: three streets outside the old shopping streets. Replacement windows (a top light over a
+  fixed light and an opener) on the grey, blue and stone houses, sashes on their neighbours.
+- `docs/img/today/displays.jpg`: twelve of the 50 redrawn displays: the newsagent's two, the newspaper office, the
+  post office, the estate agent, the cafe, the fish and chip shop, the grocer, the tobacconist, the sweet shop, the
+  launderette and the hotel.
+
+Landmarks, and the buildings of both waterfronts modelled from photographs (§5: at Kingswear the square's stone house,
+the Royal Dart and the yacht club's buildings, for example), keep their own windows and fronts; the replacement windows
+are on ordinary houses only.
+
+Measured:
+
+| Measure | Before (§7.5) | Today's town |
+| --- | --- | --- |
+| Buildings with a shopfront | 173 (GB's rule) | 157 (all from G11), 93 the same buildings |
+| Trades | Dealt by chance from 25, in shares set by eye (E) | 24, each shop's own (G11) |
+| Words painted in the windows | 366 | 366, 183 changed; none Russian, none pre-decimal, none of the regime (checked by `tests/render/todayShops.test.ts`) |
+| The display sheet | 2,884 kB (3,840 × 3,840); half size 987 kB | 2,887 kB; 987 kB |
+| Draw calls, triangles, programs, textures | | unchanged (the same materials; new words are in the free cells of the same lettering sheet) |
+
+Cost (frame time in ms, High, software renderer; two runs each, alternated):
+
+| View | Before | Today's town |
+| --- | --- | --- |
+| chase-river | 1,674, 1,712 | 1,505, 1,595 |
+| drone-harbour (mostly town) | 1,842, 1,912 | 1,708, 1,866 |
+| bay-harbour | 765, 768 | 799, 949 |
+
+- **Draw calls, triangles, programs and textures** are the same in every view (862, 895 and 647 calls).
+- **Frame time** is within the spread between runs: the river and harbour views are a little faster, the bay a little
+  slower, and one run of the bay is over the spread. The shader gains one branch for the replacement windows. A real
+  GPU has not been measured.
 
 ## 8. Technique choices
 

@@ -38,13 +38,17 @@ export const roofEnds = (a: number, b: number, stackA = false, stackB = false): 
  * asbestos-cement or iron on about half. Houses: half in old slate laid in diminishing courses, one in fourteen of the old
  * town's washed over with cement ("slurried": how a failing Devon roof was kept going), the rest clean slate.
  */
+/** SailSim: (today) the shares of a shed's roof in asbestos-cement sheets and in corrugated or profiled steel (E; 1967's: 0.32, 0.22). */
+export const TODAY_SHED = { asbestos: 0.1, iron: 0.36 } as const;
+
 export function roofKind(num: number, o: { tile: boolean; flat: boolean; shed: boolean; oldTown: boolean; listed: boolean; parent?: number }): number {
   if (o.flat) return ROOF.flat;
   if (o.tile) return ROOF.tile;
   if (o.shed) {
     const s = hash01(num, 71);
-    if (s < 0.32) return ROOF.asbestos;
-    if (s < 0.54) return ROOF.iron;
+    // SailSim: (today) most of 1967's asbestos-cement sheets have been stripped since: profiled steel in their place (E).
+    if (s < TODAY_SHED.asbestos) return ROOF.asbestos;
+    if (s < TODAY_SHED.asbestos + TODAY_SHED.iron) return ROOF.iron;
   }
   if (o.oldTown && !o.shed && hash01(num, 72) < (o.listed ? 0.04 : 0.075)) return ROOF.slurried;
   // A terrace was slated at one time: old or clean by the terrace's number.

@@ -39,7 +39,7 @@ import { FADE_M, NEAR_LOW_REACH } from './nearThings';
 export const FINISH = { paint: 0, roughcast: 1, rubble: 2, slate: 3, brick: 4, stucco: 5, slateAbove: 6, /** Gull Britannia: (groundeye) a church's rubble (ground67/grain.ts rubbleWall). */ masonry: 7 } as const;
 /** Facade flags (bits of aFace.y). */
 // Gull Britannia: (churches) noBoard: a stone church or chapel, with no painted board along its eaves.
-export const FLAG = { quoins: 1, strings: 2, rustic: 4, plinth: 8, gable: 16, street: 32, sixPane: 64, darkJoinery: 128, sooty: 256, noBoard: 512, riverWall: 1024, /** Gull Britannia: (storeys) the makes of a street's line (streets67.ts): a back lane's cottage, a plain front of the 1950s, and a brick front's heads of stone or yellow brick. */ cottage: 2048, plain: 4096, heads: 8192, /** Slates painted over; and slate-hanging at the second floor alone, with bands of shaped slates. */ limed: 16384, slateTop: 32768 } as const;
+export const FLAG = { quoins: 1, strings: 2, rustic: 4, plinth: 8, gable: 16, street: 32, sixPane: 64, darkJoinery: 128, sooty: 256, noBoard: 512, riverWall: 1024, /** Gull Britannia: (storeys) the makes of a street's line (streets67.ts): a back lane's cottage, a plain front of the 1950s, and a brick front's heads of stone or yellow brick. */ cottage: 2048, plain: 4096, heads: 8192, /** Slates painted over; and slate-hanging at the second floor alone, with bands of shaped slates. */ limed: 16384, slateTop: 32768, /** SailSim: (today) replacement windows in the old openings: a white frame, a mullion and a transom, no glazing bars (today.ts). */ modern: 65536 } as const;
 
 /** Plain trade lettering for fascias (rule 3: no brand, no person's name): src/render/fabric/shops.ts. */
 export { TRADES } from './shops';
@@ -854,6 +854,14 @@ export function facadeMaterial(
                 bars = max(aaBox(gP.x, r.x + t3 - 0.007, r.x + t3 + 0.007, wu), aaBox(gP.x, r.y - t3 - 0.007, r.y - t3 + 0.007, wu));
                 bars = max(bars, aaBox(gP.y, r.w - 0.14, r.w - 0.122, wv) * (1.0 - aaBox(gP.x, r.x + t3, r.y - t3, wu)));
               }
+              // SailSim: (today) a replacement window in the old opening: a broad white frame, a mullion off the middle
+              // (a fixed light and an opener) and a transom under a top light; no glazing bars and no meeting rail.
+              else if (hasBit(flags, ${FLAG.modern.toFixed(1)})) {
+                float mm = r.x + (r.y - r.x) * (fract(seed * 0.29) < 0.5 ? 0.5 : 0.36);
+                float tv = r.w - (r.w - r.z) * 0.24;
+                bars = max(aaBox(gP.x, mm - 0.011, mm + 0.011, wu), aaBox(gP.y, tv - 0.013, tv + 0.013, wv));
+                bars = max(bars, 1.0 - aaBox(gP.x, r.x + 0.052, r.y - 0.052, wu) * aaBox(gP.y, r.z + 0.06, r.w - 0.06, wv));
+              }
 #ifndef FAB_LOW
               // Gull Britannia: (storeys) a brick front's heads, of stone or of yellow brick.
               if (hasBit(flags, ${FLAG.heads.toFixed(1)}) && !gableWall) {
@@ -862,7 +870,7 @@ export function facadeMaterial(
               }
 #endif
 #ifndef FAB_LOW
-              if (hasBit(flags, ${FLAG.sixPane.toFixed(1)})) {
+              if (hasBit(flags, ${FLAG.sixPane.toFixed(1)}) && !hasBit(flags, ${FLAG.modern.toFixed(1)})) {
                 float third = (r.y - r.x) / 3.0;
                 bars = max(bars, max(aaBox(gP.x, r.x + third - 0.006, r.x + third + 0.006, wu), aaBox(gP.x, r.y - third - 0.006, r.y - third + 0.006, wu)));
                 bars = max(bars, max(aaBox(gP.y, r.z + (mv - r.z) * 0.5 - 0.007, r.z + (mv - r.z) * 0.5 + 0.007, wv), aaBox(gP.y, mv + (r.w - mv) * 0.5 - 0.007, mv + (r.w - mv) * 0.5 + 0.007, wv)));
@@ -1039,16 +1047,21 @@ export function facadeMaterial(
             bool blind = mod(floor(slook / 16.0), 2.0) > 0.5;
             bool noName = mod(floor(slook / 32.0), 2.0) > 0.5;
             float sh1 = fract(seed * 0.173);
-            vec3 board = sh1 < 0.3 ? vec3(0.04, 0.09, 0.06) : sh1 < 0.5 ? vec3(0.17, 0.04, 0.04) : sh1 < 0.7 ? vec3(0.035, 0.042, 0.07) : sh1 < 0.85 ? vec3(0.03, 0.03, 0.03) : vec3(0.62, 0.58, 0.48);
+            // SailSim: (today) today's heritage paints on Dartmouth's and Kingswear's fronts (E, by eye from the river and
+            // the streets): navy, charcoal, dark green, black, sage, a grey-blue and off-white, and few of 1967's maroons.
+            vec3 board = sh1 < 0.2 ? vec3(0.035, 0.045, 0.08) : sh1 < 0.36 ? vec3(0.055, 0.06, 0.065) : sh1 < 0.5 ? vec3(0.04, 0.09, 0.06) : sh1 < 0.6 ? vec3(0.03, 0.03, 0.03) : sh1 < 0.72 ? vec3(0.2, 0.25, 0.19) : sh1 < 0.82 ? vec3(0.32, 0.4, 0.42) : sh1 < 0.93 ? vec3(0.64, 0.62, 0.56) : vec3(0.17, 0.04, 0.04);
             // Gull Britannia: (look4, V-19) navy, not royal blue: in the sun the old blue read as a chain store's.
             if (navy) board = vec3(0.04, 0.05, 0.09);
             // handoff: (trades) the variety store's board is red, whatever its number.
             if (abs(trade - ${(TRADES.indexOf('VARIETY STORE') + 1).toFixed(1)}) < 0.5) board = vec3(0.24, 0.016, 0.014);
+            bool lightBoard = !navy && sh1 >= 0.6 && sh1 < 0.93 && abs(trade - ${(TRADES.indexOf('VARIETY STORE') + 1).toFixed(1)}) > 0.5; // SailSim
             // The joinery: the board's colour, or cream.
             // Gull Britannia: (look4, V-19) the joinery in the board's own dark paint; cream only on a few black boards,
             // and a light board has dark joinery (white bars and risers under a bright board over white render read as
             // a convenience store of the 1990s).
-            vec3 work = sh1 >= 0.85 ? vec3(0.05, 0.07, 0.06) : (sh1 >= 0.7 && fract(seed * 0.41) > 0.6) ? vec3(0.78, 0.77, 0.72) : board * 1.5 + 0.015;
+            // SailSim: today's fronts are mostly painted all one colour, the light ones too (joinery as the board); cream
+            // joinery on a few black boards still.
+            vec3 work = lightBoard ? board : (sh1 >= 0.5 && sh1 < 0.6 && fract(seed * 0.41) > 0.6) ? vec3(0.78, 0.77, 0.72) : board * 1.5 + 0.015;
             // Along the run (m) and to its nearer end; across the bay (m).
             float uS = vWall.x;
             float toEnd = min(uS, wallLen - uS);
@@ -1212,7 +1225,8 @@ export function facadeMaterial(
                 float colA = floor(slot / 16.0);
                 float rowA = mod(slot, 16.0);
                 float a = texture2D(uTrade, vec2((colA + tuv.x) / ${TRADE_COLS.toFixed(1)}, 1.0 - (rowA + 1.0 - tuv.y) / 16.0)).r;
-                vec3 ink = sh1 >= 0.85 ? vec3(0.05, 0.06, 0.05) : (fract(seed * 0.71) < 0.5 ? vec3(0.78, 0.6, 0.25) : vec3(0.85, 0.83, 0.76));
+                // SailSim: dark on today's light boards; on a dark one cream or white, gilt on fewer than in 1967.
+                vec3 ink = lightBoard ? vec3(0.05, 0.06, 0.05) : (fract(seed * 0.71) < 0.3 ? vec3(0.78, 0.6, 0.25) : vec3(0.85, 0.83, 0.76));
                 diffuseColor.rgb = mix(diffuseColor.rgb, ink, a * fascia * (1.0 - console));
               }
             }

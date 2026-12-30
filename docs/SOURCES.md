@@ -420,3 +420,19 @@ connection failed three times), so no Commons images and no fresh OSM query were
 **No source for the wildlife:** where the gulls, gannets, cormorants and seals are and how they move is general natural
 history written from memory, not looked up, and marked E in `src/render/wildlife.ts`. Nobody who knows the Dart has
 checked it.
+
+## Today's town (31 Dec 2026)
+
+Gull Britannia's scenery is of 1967, and the game it comes from imagines a different 1967 (an occupied Britain: Russian
+on the door cards, rationing, a censor). SailSim's buildings were already today's (G1, G6); what came across with the
+fronts is replaced with today's here (docs/GRAPHICS_ROADMAP.md §7.6).
+
+| ID | Source | URL | Date | Access | What it gives |
+|---|---|---|---|---|---|
+| G11 | Overture Maps release 2026-12-16.0, places theme (its datasets are named in `src/render/fabric/todayShops.json`); CDLA Permissive 2.0 as Overture publishes the theme (to confirm for each dataset before publishing), "© Overture Maps Foundation" | `s3://overturemaps-us-west-2/release/2026-12-16.0/theme=places/` | 16 Dec 2026 | Direct (anonymous S3), `tools/geodata/today_shops.py` | Which of the town's buildings hold a shop, cafe, restaurant or pub today, and the generic word of its trade (157 buildings). Business names are read only to tell a deli from a cafe and are not kept. The places theme carries some shops that have closed: those whose confidence is under 0.5 or that are marked closed are left out, but no one has walked the streets to check the rest |
+| GB2 | Gull Britannia's window-display tool (`tools/vitrine`, MIT, the same owner's), copied into SailSim | as GB1 | 30 Dec 2026 | Copied | The 50 shop-window displays, redrawn here with today's words (`src/render/fabric/windowWords.json`, `today`): decimal prices, today's goods and services, and nothing in Russian or of the regime |
+
+**No source for today's prices, shopfront paints, window shares and shed roofs:** the prices on the window cards, the
+colours of today's shopfronts, the share of houses with replacement windows and the share of shed roofs still in
+asbestos-cement are written from general knowledge, not looked up, and marked E where they are set
+(`windowWords.json`, `src/render/fabric/facade.ts`, `today.ts` TODAY_MODERN, `roofs.ts` TODAY_SHED).

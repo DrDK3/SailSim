@@ -81,6 +81,11 @@ Brought back so far (each file and change listed in [PORTED.md](PORTED.md)):
   weathering, on every preset. High's town view is about a tenth slower on a software renderer; Low is unchanged. The
   owner chose a brighter, cleaner town: today's grade (richer colour, gentle contrast) and less weathering bring the
   colour back to before the port.
+- **Today's town** (§7.6): what was of 1967 is replaced with today's. Shopfronts stand where shops, cafes, restaurants
+  and pubs are today, each with its own trade (Overture Maps places, Dec 2026; trade words only, no names). The window
+  displays are redrawn with today's words: decimal prices, and nothing of Gull Britannia's imagined occupation (cards
+  in Russian, rationing, the regime's jokes). Today's shopfront paints, replacement windows on a share of houses, and
+  fewer asbestos shed roofs (E).
 
 ## Open decisions (the owner's)
 

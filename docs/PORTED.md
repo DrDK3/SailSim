@@ -27,11 +27,16 @@ Copied unchanged unless the table says otherwise:
 | SailSim file | From | Changes |
 | --- | --- | --- |
 | `src/render/fabric/facade.ts` | the same path | SailSim's night is merged in: each house its own share of lit rooms, fewer late at night, and shops lit until they shut (`uLateNight`, `uShopsShut`, from `dart.ts nightHours`). A cool white lamp in some rooms and a television's flicker in a few (`uClock`). One room in four is dim, as Gull Britannia's comment there says (its code dims three in five), and house lamps are brightened to SailSim's night exposure (`HOUSE_LAMP_GAIN`, E). Fronts are painted more recently than in 1967 (`TODAY_COAT`), blank sides no older than that (`TODAY_SIDE_AGE`), and the shade at the foot of the walls is softer (`FOOT_SHADE`; all E, the owner's brighter, cleaner town). One lint exception. |
-| `src/render/fabric/shops.ts` | the same path | `Shops.take` accepts weights for the trades (today's, from `today.ts`). |
-| `src/render/fabric/roofs.ts` | the same path | Today's roofs carry a sixth of 1967's moss and lichen (`TODAY_ROOF_AGE`) and half its stains (`TODAY_ROOF_STAIN`; E). |
-| `src/render/fabric/bays.ts`, `depth.ts`, `goods.ts`, `leadFlat.ts`, `nearPlan.ts`, `nearThings.ts`, `shopWindow.ts`, `sideWalls.ts`, `streetFit.ts`, `streets67.ts`, `wallPlan.ts`, `windowSheet.json` | the same paths | None. |
+| `src/render/fabric/shops.ts` | the same path | `Shops.take` accepts weights for the trades (today's, from `today.ts`). Today's trades (§7.6): CLOTHING, GIFTS, GALLERY, DELI and PUB in the lettering sheet's five free cells, and ICE CREAM in place of the electricity showroom; each borrows a display (`tile`, `alt`). |
+| `src/render/fabric/roofs.ts` | the same path | Today's roofs carry a sixth of 1967's moss and lichen (`TODAY_ROOF_AGE`) and half its stains (`TODAY_ROOF_STAIN`; E). Fewer sheds in asbestos-cement (`TODAY_SHED`, E). |
+| `src/render/fabric/goods.ts` | the same path | A trade may borrow another's display (`GOODS_BORROWED`, `tileNamed`). |
+| `src/render/fabric/shopWindow.ts` | the same path | The borrowed displays in the shader's `goodsTile`; `goodsAlt` keyed by the first display's tile. The third door card says BACK SOON (Gull Britannia's was in Russian). |
+| `src/render/fabric/windowWords.json` | the same path | `today`: the word each of Gull Britannia's cards is painted as today (§7.6). |
+| `src/render/fabric/windowSheet.json` | the same path | Its blurred copy remade with the displays (below). |
+| `src/render/fabric/bays.ts`, `depth.ts`, `leadFlat.ts`, `nearPlan.ts`, `nearThings.ts`, `sideWalls.ts`, `streetFit.ts`, `streets67.ts`, `wallPlan.ts` | the same paths | None. |
 | `src/render/ground67/grain.ts`, `src/render/noiseTile.ts`, `src/render/patina.ts` | the same paths | None. |
-| `public/windows/displays.webp`, `displays-half.webp` | the same paths | None. Gull Britannia's own renderings of the shop windows' displays (made by its `tools/vitrine`). |
+| `public/windows/displays.webp`, `displays-half.webp` | the same paths | Redrawn by `tools/vitrine` with today's words (§7.6). |
+| `tools/vitrine/` (`kit.py`, `make.py`, `props.py`, `scenes.py`, `trace.cpp`, `frames.json`) | the same paths | `kit.say` paints each card as today's word (`windowWords.json` `today`) and refuses Russian; the fourth travel poster is London, not domes. |
 
 Only parts of some of these are used:
 - `streets67.ts` is 1967's street lines; it is there because `facade.ts` imports it, and SailSim does not call it.
@@ -46,3 +51,11 @@ SailSim's own code for this step:
 - `src/render/scene.ts setPaneSky` and `src/render/physicalSky.ts radiance`: the sky the window panes mirror, taken
   from SailSim's physical sky.
 - `tests/render/todayFronts.test.ts`.
+
+Today's town (§7.6), SailSim's own:
+- `tools/geodata/today_shops.py` and `src/render/fabric/todayShops.json`: today's shops from Overture Maps places
+  (SOURCES G11), the generic word of each trade, never a name.
+- `src/render/fabric/today.ts todayShopsOf`, used by `dart.ts`: a shopfront where a shop is today, with its trade.
+- `today.ts TODAY_MODERN` and `facade.ts FLAG.modern`: replacement windows on a share of houses. `facade.ts`: today's
+  shopfront paints, the lettering dark on a light board.
+- `tests/render/todayShops.test.ts`.

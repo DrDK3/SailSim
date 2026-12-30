@@ -1,4 +1,4 @@
-import { GOODS_ALT, GOODS_BLIND, GOODS_COLS, GOODS_DEALT, GOODS_DEPTH, GOODS_EDGE, GOODS_EXTRA, GOODS_FALL, GOODS_FIRST, GOODS_NAMED, GOODS_ROWS, GOODS_SEEN, GOODS_WIDE, goodsTile } from './goods';
+import { GOODS_ALT, GOODS_BLIND, GOODS_BORROWED, GOODS_COLS, GOODS_DEALT, GOODS_DEPTH, GOODS_EDGE, GOODS_EXTRA, GOODS_FALL, GOODS_FIRST, GOODS_NAMED, GOODS_ROWS, GOODS_SEEN, GOODS_WIDE, goodsTile } from './goods';
 import { TRADES, TRADE_LIST } from './shops';
 import { OVER_THE_WAY } from './../patina';
 
@@ -29,8 +29,20 @@ export const SHOP_STRIDE = [1.25, 0.03] as const;
 export const SHOP_STEPS = 14;
 /** The trades that had their word on the glass (the signwriter's gilt, or white on a cafe's): the rest have a clear pane. From memory (E). */
 export const ON_GLASS: readonly string[] = ['BANK', 'JEWELLER', 'CHEMIST', 'TEA ROOMS', 'TOBACCONIST', 'BOOKSELLER', 'CAFE', 'RESTAURANT', 'PRIVATE HOTEL', 'HAIRDRESSER', 'ESTATE AGENT', 'OUTFITTER', 'ANTIQUES'];
+/** SailSim: goodsAlt's lines, one a first display that has a second (the first trade to name it decides). */
+const ALT_LINES: readonly string[] = (() => {
+  const seen = new Set<number>();
+  return GOODS_ALT.flatMap((a, i) => {
+    const t = goodsTile(i);
+    if (a === t || seen.has(t)) return [];
+    seen.add(t);
+    return [`if (abs(t - ${f(t, 1)}) < 0.5) return ${f(a, 1)};`];
+  });
+})();
+
 /** The cards in the shops' doors, after the trades' words in the lettering's sheet (facade.ts tradeAtlas). */
-export const DOOR_CARDS = ['OPEN', 'CLOSED', 'ПЕРЕРЫВ'] as const;
+// SailSim: today's third card in English (Gull Britannia's was in Russian, of the 1967 it imagines).
+export const DOOR_CARDS = ['OPEN', 'CLOSED', 'BACK SOON'] as const;
 /** The slot of the first of them: the last three of the sheet's 48. */
 export const DOOR_CARD_SLOT = 45;
 
@@ -38,12 +50,14 @@ export const SHOP_PARS_GLSL = /* glsl */ `
         #define GOODS_COLS ${f(GOODS_COLS, 1)}
         #define GOODS_ROWS ${f(GOODS_ROWS, 1)}
         #define GOODS_VEILED ${f(GOODS_EXTRA.veiled, 1)}
+        // SailSim: keyed by the first display's tile (Gull Britannia's by the trade, the same number for all of its own).
         float goodsAlt(float t) {
-          ${GOODS_ALT.map((a, i) => (a !== goodsTile(i) ? `if (abs(t - ${f(i, 1)}) < 0.5) return ${f(a, 1)};` : '')).filter(Boolean).join('\n          ')}
+          ${ALT_LINES.join('\n          ')}
           return t;
         }
         // handoff: (trades, trades2) a trade's tile in the goods' sheet, as goods.ts goodsTile.
         float goodsTile(float t) {
+          ${GOODS_BORROWED.map((k, i) => (k === undefined ? '' : `if (abs(t - ${f(i, 1)}) < 0.5) return ${f(k, 1)}; // SailSim: ${TRADES[i]}`)).filter(Boolean).join('\n          ')}
           return t < ${f(GOODS_DEALT - 0.5, 1)} ? t : t < ${f(GOODS_DEALT + GOODS_FIRST - 0.5, 1)} ? t + ${f(GOODS_NAMED - GOODS_DEALT, 1)} : t < ${f(TRADES.length - 0.5, 1)} ? t + ${f(GOODS_NAMED - GOODS_DEALT + 1, 1)} : ${f(GOODS_BLIND, 1)};
         }
         // 1: gilt on the glass; 2: white; 0: a clear pane.
