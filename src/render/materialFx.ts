@@ -56,7 +56,8 @@ export function addWetBand(m: THREE.MeshStandardMaterial, height = 0.14): void {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vModelY;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvModelY = position.y;');
-    shader.fragmentShader = shader.fragmentShader
+    // A hull has its own band: not the scene's wet line at the water's edge too (finish.ts).
+    shader.fragmentShader = `#define NO_WETLINE\n${shader.fragmentShader}`
       .replace('#include <common>', '#include <common>\nvarying float vModelY;')
       .replace(
         '#include <roughnessmap_fragment>',

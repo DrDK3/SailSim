@@ -865,6 +865,38 @@ In order, the cheapest gain for the whole picture first:
 Each step is a tranche of its own here, with pictures against Gull Britannia's at the same place, measurements, and
 what was left out.
 
+### 7.4 Step 1: the finish (done)
+
+Brought across from Gull Britannia's `src/gull/view/finish.ts` into `src/render/finish.ts`, without the 1967 colour
+grade and without the haze, which needs the sky's tables and the water to agree with it and comes with a later step.
+Installed once, before the renderer is made (`installFinish`), into three.js's shared shader chunks, so every lit
+material has it:
+
+- **The tone curve:** a filmic curve that matches three.js's ACES fit from a quarter of white upwards (within 0.01) and
+  lifts the toe: 1% of white comes out at 15 of 255 instead of 3, so shadows keep their detail.
+- **The wet line:** surfaces in the band from 0.6 m under to 0.42 m over the water's level are darker and glossier.
+  Hulls are left out (they have their own wet band).
+- **Matt surfaces:** the mirror of the sky fades with roughness, whole at 0.55 and gone at 0.85, so slate, render and
+  tarmac seen from above are no longer the pale colour of the sky.
+- **Shade:** the environment's diffuse light keeps its brightness but only 30% of the sky's colour, so the shaded side
+  of a street is no longer the blue of the sky.
+- **Paint:** paint keeps 75% of the sky's brightness in its mirror and 35% of its colour; chrome and glass keep all of
+  it. Under the shadow cascades only (Medium and up).
+- **Flat normals:** a face seen edge on had no normal (not a number, which the water's mirror spread as a black block);
+  it is given one that looks at the eye.
+
+Measured on three views (High, software renderer: over Dartmouth, the Boat Float at low water, the harbour
+in the evening):
+
+| View | Mean brightness, before → after | Near-black pixels | Saturation |
+| --- | --- | --- | --- |
+| Over Dartmouth | 122 → 124 | 2.9% → 1.2% | −6% |
+| The Boat Float at low water | 92 → 99 | 14.2% → 3.8% | −18% |
+| The harbour in the evening | 76 → 80 | 13.9% → 10.2% | −15% |
+
+The finish adds no pass, draw call or texture. Its shader cost is a few instructions in every lit material (E: not
+timed apart from the rest).
+
 ## 8. Technique choices
 
 | Technique | Used? | Why |

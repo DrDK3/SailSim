@@ -2,6 +2,7 @@ import { lambertOf, loadFix, measureMaterials, saveFix, type MaterialCheck, type
 import * as THREE from 'three';
 import { DEFAULT_SPINNAKER_COLOURS, SPINNAKER_COLOURS, type SpinnakerColourId } from './spinnakerView';
 import { disposeObject } from './dispose';
+import { installFinish } from './finish';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BoatSnapshot } from '../sim/simulation';
 import type { BoatParams } from '../sim/boat/params';
@@ -417,6 +418,8 @@ export class SceneView {
     this.onMotionPref();
     this.motionQuery?.addEventListener('change', this.onMotionPref);
     // Stencil: boats mark their decks so the sea is not drawn inside the hulls (squibModel.ts, water.ts).
+    // The finish (tone curve, wet line, matt surfaces, shade): three.js's chunks patched before anything is compiled.
+    installFinish();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: true });
     this.graphics = loadGraphics(rendererName(this.renderer));
     // A fix found for this graphics card on an earlier visit (gpuCheck.ts): applied before anything is drawn.
