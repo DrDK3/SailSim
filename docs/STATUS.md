@@ -64,7 +64,13 @@ The scenery freeze (no new buildings, vehicles, people, trains or landmarks; rec
 owner on 30 Dec 2026**, to build the landmarks and the living scenery (graphics tranches 5 and 6,
 [GRAPHICS_ROADMAP.md](GRAPHICS_ROADMAP.md)). Tranche 5's landmarks are listed in [LANDMARKS.md](LANDMARKS.md) with
 what each is built from and what it is not. **Not checked by anyone who knows the place**, so none is called
-accurate.
+accurate. Tranche 6 added seabirds, seals and moored boats riding the water.
+
+## The graphics standard: Gull Britannia (set 30 Dec 2026)
+
+The owner set the same owner's game Gull Britannia (drdk3.github.io/gull-britannia) as the standard for the graphics.
+It started from SailSim's scenery and has gone further with building fronts, roofs, ground, trees and wildlife. The
+gap and the plan to bring that work back, in the present day, are in [GRAPHICS_ROADMAP.md](GRAPHICS_ROADMAP.md) §7.
 
 ## Open decisions (the owner's)
 

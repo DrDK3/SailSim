@@ -5,7 +5,8 @@ premium independent racing game", with water the most important element. The bri
 features), regional water character, environment graphics, eleven named landmarks, living scenery, and five graphics
 presets. That is several months of work. This document records:
 
-- what the first four tranches (branch `water-fidelity`) do;
+- what the first six tranches (branch `water-fidelity`) do;
+- the standard the owner set on 30 Dec 2026 (Gull Britannia, §7) and the plan to meet it;
 - the technique choices and why;
 - the programme for the rest;
 - what needs the owner.
@@ -122,7 +123,7 @@ Where the water is shallow enough, the bed shows through it:
 
 - **Refraction:** the line of sight bends at the surface (Snell's law, by the per-pixel normal) and is followed down to
   the bed. The bed's height is the depth grid the physics uses, so no extra drawing pass is needed and nothing is
-  copied from the screen (§6).
+  copied from the screen (§8).
 - **Depth colour and transparency:** the bed's light is absorbed along the path down and back. River water is
   browner and murkier than the bay's (E); the change runs from north −760 to −1150 m, about the harbour mouth (E).
 - **The bed itself:** mud with weed and shingle in the river; sand with ripples and shingle in the bay.
@@ -668,7 +669,7 @@ accurate, as nobody who knows the place has checked them.
 - **The Anchorstone Café** has no outline at Dittisham. It is a bespoke model (`src/render/dittisham.ts`): a timber
   kiosk with a glazed front and a deck on the sea wall, a white marquee and its name board, placed within about 12 m
   of its photograph's reference. The OSM outline named for the café is in Dartmouth by the North Embankment. It is
-  unverified, and it is drawn there as an ordinary building (§8 item 3).
+  unverified, and it is drawn there as an ordinary building (§10 item 3).
 - **Greenway House:** a white three-storey block of five bays behind a cornice, between single-storey colonnades on
   columns, a porch at the door, and a stack at each end. From the river it shows only through the trees, as the
   photographs show it (LM24). Its boathouse is stone under slate.
@@ -719,7 +720,152 @@ to 45%, so only a difference larger than that would show.
 - **Interiors, gardens, gun ports, window tracery, hanging baskets, the solar panels as panels**: not modelled.
 - **Commons images and a fresh OSM query**: not reachable from here (§5.1).
 
-## 6. Technique choices
+## 6. Tranche 6: living scenery
+
+Visual only: nothing here changes the simulation, and nothing added is solid. Each kind has a fixed allowance per
+preset, so the harbour's size does not change the frame's cost.
+
+### 6.1 What was already there
+
+- **The Dartmouth Steam Railway** (`railway.ts`), **the ferries and the river boats**, people, cars and moving flags.
+- **Marina boats leaving and returning:** all three marinas (Dart Haven, Dart Marina and Noss on Dart) already send
+  motor cruisers, yachts under engine and RIBs out to sea and upriver and back to their berths (`src/sim/env/traffic.ts`).
+  They are part of the simulation: solid, and the same in the physics and the picture.
+- **Moorings swinging to the tide and the wind:** each moored boat lies head to the stream, and head to the wind in slack
+  water, blending between the two as the stream rises (`src/sim/race/anchored.ts`). The physics and the picture use the
+  same pose. The picture updates it every 2 s of the run: the swing at the turn of the tide takes many minutes, so the
+  steps are under a degree (E).
+
+### 6.2 What was added
+
+- **Seabirds and seals** (`src/render/wildlife.ts`), each kind one instanced mesh:
+  - **gulls** wheeling over the town quays, the Boatfloat, Kingswear, Dart Haven, Sandquay, Noss and Dittisham's
+    quay, banked into their turns, a few wingbeats and then a long glide;
+  - **gannets** patrolling Start Bay offshore, now and then tipping over into a dive with their wings drawn back, a
+    splash where they strike, a few seconds under, then sitting on the water and labouring off it again;
+  - **cormorants** standing on the islets off the mouth above high water, facing roughly south (out to sea, E), a third
+    with their wings held out to dry;
+  - **seals** hauled out on the rocks between the tides at low water; when the tide covers their rock they swim near
+    it with their heads up for half a minute at a time.
+
+  The wings flap in the vertex shader. A bird is under 40 triangles; all the birds on the top preset are under 3,000.
+  Where the cormorants stand and the seals haul out is found on the rocks as drawn: points dropped onto the islets and
+  the coast's boulders, above high water and on ground no steeper than about 60° for the birds, between the tides and
+  no steeper than about 45° for the seals.
+- **Moored boats riding the water:** the nearest moored and berthed boats heave, pitch and roll on the drawn sea over
+  their length, as the traffic does (a long hull rides short chop flat). In runs that feel the waves they also rock in
+  the wakes the physics feels: a ferry's wash passing through the moorings lifts and rolls each boat in turn
+  (`addSlopeRide`, `src/render/frames.ts`). The rest lie still as before. Only the picture moves: the physics' outline
+  of a moored boat is unchanged (heave, pitch and roll do not move it on the water).
+
+### 6.3 Allowances per preset
+
+| Preset | Gulls | Gannets | Cormorants | Seals | Moored boats riding |
+| --- | --- | --- | --- | --- | --- |
+| Low | 10 | 3 | 8 | 3 | 0 (they lie still) |
+| Medium, High | 24 | 6 | 14 | 5 | 24 |
+| Ultra, Cinematic | 36 | 10 | 20 | 7 | 48 |
+
+Six draw calls for the wildlife on every preset, no shadows. All numbers are estimates (E), chosen for the eye.
+
+### 6.4 Measurements
+
+Tranche 5's build (da9edfd) and this one, timed by the method of §1.5 (ms for four frames, 1280 × 720, software
+renderer): High twice, in opposite orders, and Low once. The run-to-run spread on this machine was up to 20%.
+
+| View | Low, tranche 5 | Low, tranche 6 | High, tranche 5 | High, tranche 6 |
+| --- | --- | --- | --- | --- |
+| Start Bay, chase camera | 418 | 377 | 930, 977 | 772, 884 |
+| Start Bay, behind the wake | 387 | 394 | 832, 1029 | 905, 961 |
+| River, chase camera | 760 | 613 | 1593, 1675 | 1762, 1485 |
+| Harbour from the drone | 734 | 643 | 1870, 1960 | 1701, 1784 |
+| Start Bay, towards the harbour mouth | 421 | 398 | 834, 815 | 826, 827 |
+
+- **No change in the time** beyond the spread, on either preset.
+- **Draw calls:** 5 more in every view (of the six wildlife meshes, one with nothing to draw at the
+  time).
+  **Triangles:** about 1,700 more. **Shader programs:** 4 more on Low and 8 on High (the birds' and seals' materials in
+  their variants).
+- The riding moored boats cost no draw calls (they are moved within the meshes they were in). Their cost is CPU work:
+  samples of the drawn sea (and of the wakes) for each of 24 or 48 boats a frame.
+
+### 6.5 Not done
+
+- **Dinghies sailing:** they would be new traffic, which the boats can hit. That is a simulation change and would need
+  the waves rules' gate (`+waves`) to keep recorded runs replaying as they were.
+- **The travel hoist at work** (lifting a boat out at Dart Haven): drawn standing.
+- **Gulls landing** on roofs, posts and boats; **birds following the ferries**; **herons and egrets** on the mudflats.
+- **People at work in the marinas** (on the pontoons, in the boats).
+- **Where the wildlife is** follows what is usual for the Dart, not a survey: nobody who knows the place has checked it.
+- **Close to, the birds and seals are too plain** for the standard the owner set the same day (§7): a cormorant is a
+  dark spindle, a seal a grey capsule, and the islets and boulders they stand on are faceted. From a boat at racing
+  distance they read as birds and seals; from the drone camera, or close to, they do not. Gull Britannia's jointed
+  birds, built to each species' measurements and painted in its plumage, and its grey seal, are the models to replace
+  them with (§7.3).
+
+## 7. The standard: Gull Britannia (set 30 Dec 2026)
+
+The owner, on 30 Dec 2026: "the standard for graphics should meet that of the following game:
+https://drdk3.github.io/gull-britannia/".
+
+### 7.1 What Gull Britannia is
+
+The same owner's browser game, set in Dartmouth and Kingswear in an alternate June 1967 (repository
+`DrDK3/gull-britannia`, MIT). It took SailSim's River Dart scenery, water, sky and rendering at commit `e3fa0ed` (its
+`VENDORED.md`), 103 commits before this tranche, and has since added about 240 files to `src/render` and a view layer
+of its own (`src/gull/view`, about 36,000 lines). The page itself could not be opened from this container (the host is
+not on its network allowlist); the repository could, and its own screenshots (`public/shots/`) are the reference here.
+
+### 7.2 Where SailSim falls short of it
+
+From the game's screenshots against SailSim at the same places (the Embankment from the river, the Boat Float at low
+water, Kingswear), SailSim on High, software renderer:
+
+| | Gull Britannia | SailSim now |
+| --- | --- | --- |
+| Building fronts | Drawn per pixel on whole bays: sash windows with glazing bars, sills and reveals, doors with fanlights, shopfronts with fascias and blinds, quoins, string courses, slate-hanging, weathering under sills (`fabric/facade.ts`) | Flat colour with small window marks |
+| Roofs | Slate courses, hips, lead flats, chimney stacks with pots (`fabric/roofs.ts`, `stacks.ts`) | Plain slopes; one stack on houses |
+| Ground | A painted mask over the town: tarmac, paving, setts, kerbs, grass, gravel, from CC0 photographs (`ground67/`, `photo/`) | The aerial drape, blurred close to |
+| Trees and green | Kinds of tree from one instanced shape, leaf cards with photographed sprigs, hedges, lawns (`green/`) | Rounded clumps |
+| The Boat Float at low water | Mud with standing water and channels, boats sitting on it | A flat dark floor |
+| Stone and wear | One patina for every wall, roof and landmark: lichen, runs, soot, wet (`patina.ts`, `bump.ts`) | Clean flat colour |
+| The finish | A tone curve with a softer toe (shade keeps its detail), haze by distance in the sky's colour (`src/gull/view/finish.ts`, `air.ts`) | three.js's ACES; exponential fog |
+| Sky | Clouds on its middle preset | Clouds on Ultra and Cinematic only |
+| Wildlife | Jointed birds per species, a grey seal (`src/gull/view/fauna/`) | §6.5 |
+
+Where SailSim is level or ahead: the sea (the shared wave field, wakes, whitecaps, spray: tranches 1 and 2), the
+physically based sky and night (tranche 3), and the optimisation (tranche 4), which Gull Britannia took from SailSim.
+
+### 7.3 The plan: bring it back, in the present day
+
+The way to meet the standard is to bring Gull Britannia's render work back into SailSim, as Gull Britannia took
+SailSim's: the files copied into the same paths, each change for SailSim marked, and a record of what came from where
+(`docs/PORTED.md`, started with the first port). SailSim is today's river, not 1967's, so:
+
+- what is research about form and material (sash windows, slate, render, setts, kerbs, tree kinds) comes across as it
+  is;
+- what is 1967 does not: the occupation and the game's set-dressing, the 1967 layout and buildings since rebuilt, the
+  period colour grade, the 1967 boats; and the palette goes back to today's painted fronts (Gull Britannia's own
+  research notes that today's strong colours are later than 1967);
+- every piece is measured against the frame budgets of tranche 4 on each preset before it is committed, and Low keeps
+  its present cost.
+
+In order, the cheapest gain for the whole picture first:
+
+1. **The finish:** the softer tone curve and the haze by distance. No new pass; every lit material.
+2. **Building fronts and roofs:** the facade and roof shaders, the bays fitted to each front, stacks and pots, with
+   today's palette and shop trades.
+3. **Stone and wear:** the shared patina and the shader-made relief.
+4. **The ground:** the painted ground mask and the photographed surfaces (CC0, each licence recorded).
+5. **Trees and green:** the instanced tree kinds, leaf cards, hedges and lawns.
+6. **The Boat Float and the foreshore close to:** mud, standing water, channels.
+7. **Wildlife models:** the jointed birds and the seal in place of §6's.
+8. **Clouds on Medium and High** as Gull Britannia draws them on its middle preset.
+
+Each step is a tranche of its own here, with pictures against Gull Britannia's at the same place, measurements, and
+what was left out.
+
+## 8. Technique choices
 
 | Technique | Used? | Why |
 | --- | --- | --- |
@@ -735,7 +881,7 @@ to 45%, so only a difference larger than that would show.
 | **Occlusion by sight lines over the ground** | Yes (tranche 4) | The hills are the occluders that matter, and the ground is known in advance. Sight lines from the camera over 64 m cells cost about 10 ms each time the camera moves 30 m, spread over frames, and hold for the camera's own height (§4.2). |
 | **GPU occlusion queries** | No | In WebGL2 a query's answer comes a frame or more late, so things pop in at the edge of a hill, and each query is a draw call of its own. |
 
-## 7. The programme for the rest
+## 9. The programme for the rest
 
 Each tranche is a branch and a draft PR for the owner. The owner lifted the scenery freeze on 30 Dec 2026 for tranches 5
 and 6.
@@ -744,7 +890,7 @@ and 6.
 
 Done as planned, with three differences:
 
-- **Refraction** is traced to the bed in the shader, not done with a screen copy (§6).
+- **Refraction** is traced to the bed in the shader, not done with a screen copy (§8).
 - **The physics' copy of the wakes** is the trails' formula run on the boats' and vessels' recorded tracks, rather
   than a read of the wake map. The two share the formula and the sizes, so they agree.
 - **Added:** the stream's lines on the water, and the fix for a breaking sea from a light air on a strong ebb (§2.4).
@@ -778,18 +924,15 @@ The eleven landmarks, from their outlines and 24 Geograph photographs, each labe
 (docs/LANDMARKS.md). The Anchorstone Café's outline turned out to be in Dartmouth: the café is drawn at Dittisham
 from its photograph, and the outline is left as an ordinary building.
 
-### Tranche 6: living scenery (the freeze lifted 30 Dec 2026)
+### Tranche 6: living scenery (done, §6)
 
-- **Exists:** the Dartmouth Steam Railway (`railway.ts`), the ferries and motor boats (`traffic.ts`), people and moving
-  flags.
-- **To add:**
-  - seabirds (gulls wheeling over the harbour, gannets diving in the bay, cormorants on the rocks), as instanced
-    animated sprites or low meshes;
-  - wildlife (seals hauled out at low water);
-  - marina activity (boats leaving and returning, dinghies);
-  - moorings swinging to the tide and wind.
-- **Done in tranche 3:** waterfront lamps lit at dusk (§3.5).
-- **Budget:** each within a fixed allowance per preset, so the racing frame rate is untouched.
+Gulls, gannets, cormorants and seals in a fixed allowance per preset; the nearest moored boats riding the sea and the
+wakes. Marina boats coming and going and moorings swinging to the tide were there already.
+
+### Tranches 7 onwards: the Gull Britannia standard (§7)
+
+The finish, building fronts and roofs, stone and wear, the ground, trees and green, the Boat Float, wildlife models,
+and clouds on Medium and High, brought back from Gull Britannia in that order.
 
 ### The desktop edition (needs an owner decision)
 
@@ -805,7 +948,7 @@ packaged for desktop:
 WebGPURenderer) later, for compute-shader FFT waves and GPU-driven culling, once it is in every browser the owner
 targets.
 
-## 8. What needs the owner
+## 10. What needs the owner
 
 1. **The scenery freeze (#29):** lifted by the owner on 30 Dec 2026 for the landmarks and living scenery (tranches 5
    and 6).
@@ -823,6 +966,12 @@ targets.
    recorded in `docs/SOURCES.md`.
 7. **A check of the landmarks** by someone who knows the place (docs/LANDMARKS.md): the only way any of them could be
    called accurate.
+8. **Gull Britannia's code here (§7.3):** both projects are MIT, and Gull Britannia's licence carries its own copyright
+   line, where SailSim's says "The SailSim authors". The owner holds both: say whether code brought back should keep
+   Gull Britannia's line beside SailSim's (`docs/PORTED.md` points to it meanwhile) or come under SailSim's alone.
+9. **The Gull Britannia page itself** (drdk3.github.io) is not on this container's network allowlist, so the game was
+   judged from its repository and screenshots, not played. Allowing the host would let the pictures be matched view
+   for view.
 
 Estimates are marked E in the code and here. Nothing here is checked against the real place by someone who knows it,
 and no claim of accuracy is made.

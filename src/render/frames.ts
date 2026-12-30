@@ -34,7 +34,7 @@ const RIDE_T = [-0.7, 0, 0.7];
 const RIDE_SS = RIDE_T.length * RIDE_S.reduce((a, s) => a + s * s, 0);
 const RIDE_TT = RIDE_S.length * RIDE_T.reduce((a, t) => a + t * t, 0);
 /** Share of the sea's cross slope a keelboat rolls to (her keel and inertia resist it): a visual choice, E. */
-const ROLL_FOLLOW = 0.6;
+export const ROLL_FOLLOW = 0.6;
 
 /**
  * How a hull floats on the drawn sea (visual only: the physics does not see the waves yet, issue 51). The
@@ -63,6 +63,20 @@ export function rideWaves(height: (x: number, z: number) => number, x: number, z
   out.pitch = Math.atan(hs / (RIDE_SS * size));
   // The higher side lifts: water rising to starboard rolls the boat to port.
   out.roll = -ROLL_FOLLOW * Math.atan(ht / (RIDE_TT * size));
+  return out;
+}
+
+/**
+ * Add a wave's surface under a hull, as the physics samples it (src/sim/env/waves.ts WaveSample: elevation and slope,
+ * already averaged over the hull), to her ride on heading `heading` (rad, compass): bow up where the water rises ahead,
+ * and the higher side lifts (water rising to starboard rolls her to port), by the same share as rideWaves.
+ */
+export function addSlopeRide(out: WaveRide, w: { eta: number; slopeN: number; slopeE: number }, heading: number): WaveRide {
+  const c = Math.cos(heading);
+  const s = Math.sin(heading);
+  out.heave += w.eta;
+  out.pitch += Math.atan(w.slopeN * c + w.slopeE * s);
+  out.roll -= ROLL_FOLLOW * Math.atan(-w.slopeN * s + w.slopeE * c);
   return out;
 }
 

@@ -410,3 +410,13 @@ photographer, date and use, is in **docs/LANDMARKS.md** (LM1–LM24). Fetched wi
 **Not established:** that any landmark is geographically accurate. Nobody who knows the place has checked them
 (docs/LANDMARKS.md). **Not reachable from here:** Wikimedia Commons' API ("too many requests") and Overpass (the
 connection failed three times), so no Commons images and no fresh OSM query were used.
+
+## Living scenery and the graphics standard (graphics tranche 6, 30 Dec 2026)
+
+| ID | Source | URL | Date | Access | What it gives |
+|---|---|---|---|---|---|
+| GB1 | Gull Britannia, the same owner's game (repository `DrDK3/gull-britannia`, MIT), at commit 3ee15b8: its screenshots (`public/shots/`), its render code and its notes (`docs/1967/`) | https://github.com/DrDK3/gull-britannia | 30 Dec 2026 | Cloned and read here; the game's page (drdk3.github.io) is not on this container's allowlist | The graphics standard the owner set (docs/GRAPHICS_ROADMAP.md §7). Nothing of it ships in tranche 6; its screenshots were compared, not copied |
+
+**No source for the wildlife:** where the gulls, gannets, cormorants and seals are and how they move is general natural
+history written from memory, not looked up, and marked E in `src/render/wildlife.ts`. Nobody who knows the Dart has
+checked it.

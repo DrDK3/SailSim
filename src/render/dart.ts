@@ -21,6 +21,9 @@ import { trueWindAt, type WindAt } from './flagMotion';
 import { ShipBuoysView } from './mosaique';
 import { MOSAIQUE, SHIP_BUOYS, mooredBerth } from '../sim/env/shipBuoys';
 import { buildIslets } from './islets';
+import { Wildlife, wildlifeSites, type WildlifeInput } from './wildlife';
+import { addSlopeRide, rideWaves, type WaveRide } from './frames';
+import type { HullFilter, WaveSample } from '../sim/env/waves';
 import { DAYMARK, buildDaymark } from './daymark';
 import { BayardsLightView, KingswearLightView } from './kingswearLight';
 import { buildCoastRocks, surfMask, type SurfMask } from './coastRocks';
@@ -95,6 +98,16 @@ export interface WaterMask {
   box: THREE.Vector4;
 }
 
+/**
+ * How many of the nearest moored and berthed boats ride the water, by the scenery's detail scale (detail.ts
+ * detailScale): none on Low (they lie still), 24 on Medium and High, 48 on Ultra and Cinematic. Each costs a few
+ * dozen samples of the drawn sea a frame (E: a fixed allowance, so the frame rate is unchanged by the harbour's size).
+ */
+export function mooringRideBudget(scale: number): number {
+  if (scale < 0.99) return 0;
+  return scale < 1.49 ? 24 : 48;
+}
+
 export interface DartUpdate {
   waterLevel: number;
   /**
@@ -124,6 +137,11 @@ export interface DartUpdate {
    * the one the physics collides with. Without it (tests), boats lie head to the stream or `windFromDir`.
    */
   mooredPose?: (m: { n: number; e: number; l: number; swingDeg: number; area?: string }) => { n: number; e: number; heading: number };
+  /**
+   * Other vessels' wakes at a point now as the physics feels them (src/sim/env/wakes.ts), averaged over a hull and added
+   * to `out`; true if any wake was there. Only in runs that feel the waves. The nearest moored boats rock in them.
+   */
+  wakeAt?: (n: number, e: number, hull: HullFilter, out: WaveSample) => boolean;
 }
 
 
@@ -288,6 +306,7 @@ export class DartScene {
       this.berths = dartBerths({ piers: f.piers, marinas: f.marinas ?? [], geo: input.geo });
       const low = input.detail === 'low';
       this.boats = new BerthedFleet(f.moorings.length + this.berths.length, low ? 150 : 420, low ? 1500 : 3000);
+      this.boats.rideBudget = mooringRideBudget(this.detailScale);
       this.floating.add(this.boats.group);
       this.buoys = this.buildMoorings(f);
       const month = new Date().getUTCMonth();
@@ -354,6 +373,12 @@ export class DartScene {
     const take = (o: THREE.Object3D) => !moving.has(o) && !(o as THREE.Light).isLight && !(o as THREE.Sprite).isSprite && !(o as THREE.Points).isPoints;
     this.occlusion.register(this.fixed, take);
     this.occlusion.register(this.floating, take, true);
+    // Wildlife (graphics tranche 6): added after the hills' culling is set up, as it moves (never culled by it).
+    if (this.wildSites) {
+      this.wildlife = new Wildlife(this.wildSites, this.detailScale);
+      this.fixed.add(this.wildlife.fixed);
+      this.floating.add(this.wildlife.floating);
+    }
     // On the lowest detail (phones) the scenery's browser-drawn textures at half their size or less.
     if (input.detail === 'low') {
       const saving = (this.textureSaving = shrinkCanvasTextures([this.fixed, this.floating]));
@@ -1045,6 +1070,29 @@ export class DartScene {
   private skipList?: THREE.Object3D[];
   /** Dart Haven's boats ashore (src/render/darthaven.ts). */
   private yardBoats?: BerthedFleet;
+  /** Seabirds and seals (src/render/wildlife.ts), and where they may stand and haul out. */
+  wildlife?: Wildlife;
+  private wildSites?: WildlifeInput;
+
+  private readonly wakeSample: WaveSample = { eta: 0, slopeN: 0, slopeE: 0, velN: 0, velE: 0, convN: 0, convE: 0 };
+  private readonly wakeHull: HullFilter = { psi: 0, length: 10, beam: 3.3, draft: 1.2 };
+
+  /**
+   * A moored boat's heave, pitch and roll now: on the drawn sea over her length (as the traffic rides it: a long hull
+   * rides short chop flat), plus the wakes the physics feels where she lies, taken as a local slope under her.
+   */
+  private mooredRide(s: { n: number; e: number; heading: number; length: number }, u: DartUpdate, out: WaveRide): void {
+    const wh = this.traffic.waterHeight;
+    if (wh) rideWaves(wh, s.e, -s.n, s.heading, out, Math.max(1, s.length / 5.8));
+    if (!u.wakeAt) return;
+    const w = this.wakeSample;
+    w.eta = w.slopeN = w.slopeE = w.velN = w.velE = w.convN = w.convE = 0;
+    const h = this.wakeHull;
+    h.psi = s.heading;
+    h.length = s.length * 0.9;
+    h.beam = s.length * 0.33;
+    if (u.wakeAt(s.n, s.e, h, w)) addSlopeRide(out, w, s.heading);
+  }
 
   /** Small scenery left out of the water's reflection (graphics tranche 4): people, cars, sleepers, cleats. */
   reflectionSkip(): readonly THREE.Object3D[] {
@@ -1054,6 +1102,8 @@ export class DartScene {
   /** How far the small scenery is drawn, against detail.ts's rules (detailScale of the graphics settings). */
   setDetailScale(scale: number): void {
     this.detailScale = scale;
+    this.wildlife?.setScale(scale);
+    if (this.boats) this.boats.rideBudget = mooringRideBudget(scale);
     if (this.woodland) {
       this.woodland.detailScale = scale;
       // Far trees as impostors beyond 1.4 km except on the top presets (graphics tranche 4; on the lowest scenery
@@ -1301,7 +1351,12 @@ export class DartScene {
     const open = openCoast();
     this.coastBare = (e, n) => onRock(e, n) || open(e, n);
     const outlines = isletOutlines();
-    this.fixed.add(buildIslets(outlines));
+    const islets = buildIslets(outlines);
+    this.fixed.add(islets);
+    // Where the cormorants stand and the seals haul out (graphics tranche 6): found on the islets and boulders as drawn.
+    const rockGroup = new THREE.Group();
+    rockGroup.add(islets.clone(), ...(this.fixed.children.filter((c) => c.name === 'coast-rocks').map((c) => c.clone())));
+    this.wildSites = wildlifeSites({ islets: outlines, boulders: rocks.boulders, rocks: rockGroup });
     this.surf = surfMask(rocks, outlines);
     const labelled = new Set(['Mew Stone', 'Eastern Black Rock', 'Western Blackstone', 'Shag Stone']);
     const done = new Set<string>();
@@ -1402,8 +1457,11 @@ export class DartScene {
     }
     this.boats?.setWind(u.windFromDir);
     this.boats?.update(u.camera);
+    // The nearest moored and berthed boats ride the drawn sea and the vessels' wakes (graphics tranche 6).
+    this.boats?.rock(u.time, (s, out) => this.mooredRide(s, u, out));
     this.yardBoats?.setWind(u.windFromDir);
     this.yardBoats?.update(u.camera);
+    this.wildlife?.update(u.time, u.waterLevel);
     this.boats?.updateVanes(u.windAt, u.windSpeed ?? 5, u.time);
     // Steam trains: smoke drifts downwind (about 3 m/s, E).
     this.railway?.update(u.epochMs, u.time, { e: -Math.sin(u.windFromDir) * 3, n: -Math.cos(u.windFromDir) * 3 });

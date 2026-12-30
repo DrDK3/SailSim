@@ -48,6 +48,7 @@ import type { Course } from '../sim/course/types';
 import { DART_PROJECTION, RDYC_ORIGIN } from '../sim/geo/projection';
 import { sunPosition } from '../sim/env/sun';
 import { presetSky } from '../sim/env/sky';
+import type { HullFilter, WaveSample } from '../sim/env/waves';
 import { windFrom } from '../sim/boat/forces';
 import type { CrewBuild } from '../render/crew';
 import { loadLive, parseLiveIndex, type Freshness, type LiveIndexEntry } from '../sim/env/liveData';
@@ -2457,6 +2458,7 @@ export class SimController {
             windSpeed: this.currSnap.twsGround,
             showLabels: this.showLabels,
             mooredPose: (m) => mooredBoatPose(m, sim.env, sim.time),
+            wakeAt: this.wakeAt(),
           }
         : undefined,
       course: this.race
@@ -2469,6 +2471,17 @@ export class SimController {
     // The masthead's picture by the compass: the same apparent wind and draw clock as the burgee at the masthead.
     this.inset?.render(this.currSnap.awa, this.currSnap.aws, this.renderTime, now);
     ev.contact = ev.grounding = 0;
+  }
+
+  /**
+   * Other vessels' wakes as the physics feels them now (src/sim/env/wakes.ts), for the moored boats to rock in (graphics
+   * tranche 6); read only. Undefined in runs that do not feel the waves (no wake field).
+   */
+  private wakeAt(): ((n: number, e: number, hull: HullFilter, out: WaveSample) => boolean) | undefined {
+    const wakes = (this.race?.session.fleet ?? this.soloFleet)?.wakes;
+    if (!wakes) return undefined;
+    const t = this.sim.time;
+    return (n, e, hull, out) => wakes.addAt(t, n, e, undefined, hull, undefined, out);
   }
 
   /** The small 3D picture of the masthead (review #2), drawn after the main view; undefined while not shown. */

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Kit, VMAT, cabin, hull, place } from './vessels';
 import { vaneYaw, windexGeometry } from './vane';
 import { flagSwing, trueWindAt, type WindAt } from './flagMotion';
+import { easeRide, type WaveRide } from './frames';
 
 /**
  * Boats lying still: in the marinas, alongside the river's pontoons and on the trot moorings. Hundreds of
@@ -30,6 +31,9 @@ const VANE_SCRATCH = { q: new THREE.Quaternion(), p: new THREE.Vector3(), m: new
 /** The sloop's mast top (model frame): its wind vane stands here. */
 const MAST_TOP = { y: 13.5, z: -0.06 * REF - 0.4 * REF * 0.12 };
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const ROCK_EULER = new THREE.Euler();
+const ROCK_TOP = new THREE.Vector3();
+const ROCK_SCALE = new THREE.Vector3();
 
 /** A cruising sloop at her berth: `canvas` is her sail cover and sprayhood (navy, burgundy, grey, green...). */
 function yachtVariant(topsides: number, boot: number, cover: number): THREE.Group {
@@ -156,6 +160,15 @@ export class BerthedFleet {
   /** Each vane's wind (where it comes from, rad; speed, m/s), read at most every VANE_READ_S. */
   private vaneWind: { fromDir: number; speed: number }[] = [];
   private vaneReadAt = -Infinity;
+  /**
+   * How many of the nearest detailed boats ride the water (graphics tranche 6): heave, pitch and roll each frame from
+   * `rock`'s callback. 0: they lie still. A fixed allowance per preset (src/render/dart.ts).
+   */
+  rideBudget = 0;
+  /** The detailed boats nearest the camera, nearest first (at most rideBudget): which instance each is drawn as. */
+  private riders: { s: BoatSlot; v: number; idx: number; vane: number; ride: WaveRide; started: boolean }[] = [];
+  private readonly rideTarget: WaveRide = { heave: 0, pitch: 0, roll: 0 };
+  private lastRock = -1;
 
   /**
    * @param capacity most boats at once; `nearRange` (m): detailed models within it (fewer on a software
@@ -246,6 +259,7 @@ export class BerthedFleet {
     const variantsOf = { yacht: VARIANTS.flatMap((v, i) => (v.kind === 'yacht' ? [i] : [])), motor: VARIANTS.flatMap((v, i) => (v.kind === 'motor' ? [i] : [])) };
     const r2 = this.nearRange * this.nearRange;
     const f2 = this.farRange * this.farRange;
+    const near: { s: BoatSlot; v: number; idx: number; vane: number; d2: number }[] = [];
     for (const s of this.slots) {
       if (!s || !s.visible) continue;
       // Ground plane distance (the camera's own group offsets do not matter at this scale).
@@ -262,6 +276,7 @@ export class BerthedFleet {
         const list = variantsOf[s.kind];
         const v = list[s.seed % list.length]!;
         for (const im of this.near[v]!) im.setMatrixAt(counts[v]!, m);
+        if (this.rideBudget > 0) near.push({ s, v, idx: counts[v]!, vane: s.kind === 'yacht' ? vaneCount : -1, d2 });
         counts[v]!++;
         if (s.kind === 'yacht') {
           top.set(0, MAST_TOP.y, MAST_TOP.z).applyMatrix4(m);
@@ -286,6 +301,57 @@ export class BerthedFleet {
     this.vanes.instanceMatrix.needsUpdate = true;
     this.vaneTops = tops;
     this.vaneReadAt = -Infinity;
+    // The riders: the nearest, keeping each one's motion if it was riding before.
+    const was = new Map(this.riders.map((r) => [r.s, r]));
+    near.sort((a, b) => a.d2 - b.d2);
+    this.riders = near.slice(0, this.rideBudget).map((n) => {
+      const old = was.get(n.s);
+      return { s: n.s, v: n.v, idx: n.idx, vane: n.vane, ride: old?.ride ?? { heave: 0, pitch: 0, roll: 0 }, started: old?.started ?? false };
+    });
+  }
+
+  /**
+   * The nearest boats (rideBudget of them) ride the water at time t (s): `ride` gives each one's heave (m), pitch
+   * (rad, bow up) and roll (rad, to starboard) on the water now, eased as a hull's inertia eases it. Call after
+   * `update` and before `updateVanes` (the vanes stand on the moving mastheads).
+   */
+  rock(time: number, ride: (s: BoatSlot, out: WaveRide) => void): void {
+    if (!this.riders.length) return;
+    const dt = this.lastRock < 0 ? 0 : Math.min(0.25, Math.max(0, time - this.lastRock));
+    this.lastRock = time;
+    const S = VANE_SCRATCH;
+    const m = S.m;
+    const e = ROCK_EULER;
+    const top = ROCK_TOP;
+    const touched = new Set<number>();
+    for (const r of this.riders) {
+      const t = this.rideTarget;
+      t.heave = 0;
+      t.pitch = 0;
+      t.roll = 0;
+      ride(r.s, t);
+      easeRide(r.ride, t, dt, !r.started);
+      r.started = true;
+      e.set(r.ride.pitch, -r.s.heading, -r.ride.roll, 'YXZ');
+      S.q.setFromEuler(e);
+      const k = r.s.length / REF;
+      m.compose(S.p.set(r.s.e, r.ride.heave, -r.s.n), S.q, ROCK_SCALE.set(k, k, k));
+      for (const im of this.near[r.v]!) im.setMatrixAt(r.idx, m);
+      touched.add(r.v);
+      if (r.vane >= 0 && this.vaneTops[r.vane]) {
+        top.set(0, MAST_TOP.y, MAST_TOP.z).applyMatrix4(m);
+        const vt = this.vaneTops[r.vane]!;
+        vt.x = top.x;
+        vt.y = top.y;
+        vt.z = top.z;
+      }
+    }
+    for (const v of touched) for (const im of this.near[v]!) im.instanceMatrix.needsUpdate = true;
+  }
+
+  /** How many boats ride the water now (tests). */
+  get riding(): number {
+    return this.riders.length;
   }
 
   /**
