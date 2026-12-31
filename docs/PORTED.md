@@ -35,8 +35,8 @@ Copied unchanged unless the table says otherwise:
 | `src/render/fabric/windowSheet.json` | the same path | Its blurred copy remade with the displays (below). |
 | `src/render/fabric/bays.ts`, `depth.ts`, `leadFlat.ts`, `nearPlan.ts`, `nearThings.ts`, `sideWalls.ts`, `streetFit.ts`, `streets67.ts`, `wallPlan.ts` | the same paths | None. |
 | `src/render/ground67/grain.ts`, `src/render/noiseTile.ts`, `src/render/patina.ts` | the same paths | None. |
-| `public/windows/displays.webp`, `displays-half.webp` | the same paths | Redrawn by `tools/vitrine` with today's words (§7.6). |
-| `tools/vitrine/` (`kit.py`, `make.py`, `props.py`, `scenes.py`, `trace.cpp`, `frames.json`) | the same paths | `kit.say` paints each card as today's word (`windowWords.json` `today`) and refuses Russian; the fourth travel poster is London, not domes. |
+| `public/windows/displays.webp`, `displays-half.webp` | the same paths | Redrawn by `tools/vitrine` with today's words, and today's goods in seven displays (§7.6). |
+| `tools/vitrine/` (`kit.py`, `make.py`, `props.py`, `scenes.py`, `trace.cpp`, `frames.json`) | the same paths | `kit.say` paints each card as today's word (`windowWords.json` `today`) and refuses Russian; the fourth travel poster is London, not domes. `today.py` (SailSim's own, imported at the end of `scenes.py`) takes the places of seven displays with today's goods: ladies' wear, outfitter, both cafes, restaurant, and two new ones, GALLERY and ICE CREAM, in the cells of the wireless shop and the tobacconist (`windowSheet.json` `tiles`; §7.6). |
 
 Only parts of some of these are used:
 - `streets67.ts` is 1967's street lines; it is there because `facade.ts` imports it, and SailSim does not call it.

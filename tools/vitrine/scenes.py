@@ -2209,3 +2209,7 @@ def electric(w):
     card(w, [('ALL-ELECTRIC', 1.6, 'serif', '#24508a'), ('MOST EVENINGS', 1.1, 'show', RED)], 2.62, 0.52, 0.34, 0.44, hang=1, aspect=0.46, edge='#24508a')
     card(w, [('POWER CUTS', 1.5, 'serif'), ('BY SUBSCRIPTION', 1.1, 'show', RED)], 1.2, 0.2, 0.36, 0.34, aspect=0.46, edge='#24508a')
     tk(w, '£29 10s', 0.35, 0.02, 0.34, 0.16), tk(w, '£31', 2.05, 0.02, 0.34, 0.14)
+
+
+# SailSim: today's goods take the places of 1967's, display by display (./today.py).
+import today  # noqa: E402,F401

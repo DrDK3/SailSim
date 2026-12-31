@@ -1024,16 +1024,25 @@ Russian, rationing, a censor's jokes) and on the door cards.
 
 New trade words (in the lettering sheet's five free cells, and in place of the electricity showroom) borrow the display
 of a trade that sells the like: CLOTHING the ladies' wear and the outfitter's, GIFTS the beach shop's buckets and the
-china shop's, GALLERY the antique shop's pictures and the auction room's, DELI the grocer's, ICE CREAM the
-confectioner's, and a PUB has veiled glass. Fascias carry the trade's word, never a business's name.
+china shop's, DELI the grocer's, and a PUB has veiled glass. GALLERY and ICE CREAM have displays of their own (in the
+cells of the wireless shop and the tobacconist, which no shop of today's has), ICE CREAM the confectioner's for its second. Fascias carry the trade's word, never a business's name.
 
 Not brought across at all: Gull Britannia's 1967 street lines and palette (`streets67.ts`, imported but not called),
 its record's trades, and its near things (milk bottles on the step, coal bunkers: not drawn in SailSim).
 
 Not yet today's, and open:
-- The goods in the displays are still Gull Britannia's 1960s objects (tins, wireless sets, typewriters in the newspaper
-  office); only the words are today's. The trades of today mostly use the newer displays (clothes, pictures, the beach
-  shop), but a deli has a 1960s grocer's shelves.
+- Today's goods are in the displays the commonest trades use (31 Dec 2026, `tools/vitrine/today.py`): both clothes
+  displays (breton tops, linen, a print dress, knitwear, shell gilets and jackets, deck shoes, a coil of rope), both cafes
+  (an espresso machine and grinder on the counter, cakes under glass, a board of flat whites and crab sandwiches), the
+  restaurant (wine, a tea light and a bud vase in place of the straw flask with a candle), and two new displays in cells
+  no trade of today's uses: the gallery (paintings of the estuary, a bronze cormorant, pots, an easel) and the ice-cream
+  parlour (a cabinet of tubs under curved glass, cones). Those seven cover 69 of the 157 shops (CLOTHING 22, CAFE 20,
+  RESTAURANT 17, GALLERY 8, ICE CREAM 2; the two ladies' wear and outfitter cells are CLOTHING's). The rest are still
+  Gull Britannia's 1960s goods with today's words: the gift shop's plastic bowls and dustpans, the china shop's dogs, the
+  hairdresser's hood dryers, the chemist's carboys and box cameras, the deli's grocer's tins (and its second display, a
+  grocer short of everything), the estate agent's mahogany frames, the post office's parcels tied with string. Left so by
+  the owner's direction of 31 Dec 2026 ("Do not waste your time refining scenery that cannot be seen from the squib"):
+  from the water a display is a few pixels across, and its goods read only as colour.
 - No solar panels on roofs, satellite dishes, today's signs or street furniture.
 - The places data carry some shops that have closed (the confidence and closed marks leave most out). No one has walked
   the streets to check which building has which shop.
@@ -1052,6 +1061,11 @@ Pictures (High, software renderer; each pair is before above, after below; befor
 - `docs/img/today/displays.jpg`: twelve of the 50 redrawn displays: the newsagent's two, the newspaper office, the
   post office, the estate agent, the cafe, the fish and chip shop, the grocer, the tobacconist, the sweet shop, the
   launderette and the hotel.
+- `docs/img/today/goods.jpg`: today's goods (31 Dec 2026), seen as the Squib sees them: from the river at 2 m above the
+  water, 45 to 50 m off, enlarged four times. Above, a clothes shop on the Embankment (1960s dresses on heads, then
+  today's forms in red, yellow and navy on a light ground); below, the cafe on Kingswear's quay (Gull Britannia's
+  formica and urn, then white tiles, a counter and its coffee machines). From the water these are the only changes: 200
+  to 2,900 pixels in a shot of 921,600.
 
 Landmarks, and the buildings of both waterfronts modelled from photographs (§5: at Kingswear the square's stone house,
 the Royal Dart and the yacht club's buildings, for example), keep their own windows and fronts; the replacement windows
@@ -1065,6 +1079,7 @@ Measured:
 | Trades | Dealt by chance from 25, in shares set by eye (E) | 24, each shop's own (G11) |
 | Words painted in the windows | 366 | 366, 183 changed; none Russian, none pre-decimal, none of the regime (checked by `tests/render/todayShops.test.ts`) |
 | The display sheet | 2,884 kB (3,840 × 3,840); half size 987 kB | 2,887 kB; 987 kB |
+| With today's goods in seven displays (31 Dec 2026) | | 2,818 kB; 962 kB (the same size; the other 43 cells unchanged) |
 | Draw calls, triangles, programs, textures | | unchanged (the same materials; new words are in the free cells of the same lettering sheet) |
 
 Cost (frame time in ms, High, software renderer; two runs each, alternated):

@@ -3,8 +3,9 @@ import SHEET from './windowSheet.json';
 import { TRADE_LIST } from './shops';
 
 /**
- * SailSim: the displays are drawn with today's words (tools/vitrine, windowWords.json `today`), and today's trades that
- * 1967 had no display for borrow one (shops.ts `tile`).
+ * SailSim: the displays are drawn with today's words (tools/vitrine, windowWords.json `today`), seven with today's goods
+ * (tools/vitrine/today.py, among them the gallery's and the ice-cream parlour's in two cells no trade of today's uses), and
+ * today's other trades that 1967 had no display for borrow one (shops.ts `tile`).
  *
  * What is in the shop windows of 1967 (the owner, 28 Dec 2026: "please improve shop windows, where they currently are poor
  * quality"). Gull Britannia: (vitrine) one display a trade, and a second for the commonest, each a set modelled in full (its

@@ -80,10 +80,14 @@ describe("today's trades in the sheets", () => {
     expect(goodsTile(at('CLOTHING'))).toBe(tileNamed("LADIES' WEAR"));
     expect(GOODS_ALT[at('CLOTHING')]).toBe(tileNamed('OUTFITTER'));
     expect(goodsTile(at('GIFTS'))).toBe(tileNamed('VARIETY STORE'));
-    expect(goodsTile(at('GALLERY'))).toBe(tileNamed('ANTIQUES'));
+    // SailSim: today's gallery and ice-cream parlour have displays of their own, in cells no trade of today's uses.
+    expect(goodsTile(at('GALLERY'))).toBe(tileNamed('GALLERY'));
+    expect(goodsTile(at('GALLERY'))).toBe(23);
     expect(goodsTile(at('DELI'))).toBe(tileNamed('GROCER'));
     expect(goodsTile(at('PUB'))).toBe(GOODS_EXTRA.veiled);
-    expect(goodsTile(at('ICE CREAM'))).toBe(tileNamed('CONFECTIONER'));
+    expect(goodsTile(at('ICE CREAM'))).toBe(tileNamed('ICE CREAM'));
+    expect(goodsTile(at('ICE CREAM'))).toBe(13);
+    expect(GOODS_ALT[at('ICE CREAM')]).toBe(tileNamed('CONFECTIONER'));
     // Gull Britannia's own trades keep theirs.
     expect(goodsTile(at('BAKER'))).toBe(0);
     expect(goodsTile(at('CAFE'))).toBe(15);
